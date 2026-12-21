@@ -83,8 +83,10 @@ def test_home_page_recent_searches_come_from_database(qapp):
     """首页最近搜索必须与数据库真实记录一致，而不是写死的剧名。"""
     from PySide6.QtWidgets import QLabel, QPushButton
     from database import repository as repo
+    from database.models import init_db
     from ui.pages.home_page import HomePage
 
+    init_db()
     page = HomePage()
     recent = repo.recent_searches(5)
     buttons = [b.text() for b in page.recent_card.findChildren(QPushButton)]
