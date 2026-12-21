@@ -45,7 +45,7 @@ NAV_ITEMS = [
 class _SearchSignals(QObject):
     finished = Signal(int, object)
     failed = Signal(int, str)
-    progress = Signal(str)
+    progress = Signal(int, str)
 
 
 class _SearchTask(QRunnable):
@@ -66,7 +66,7 @@ class _SearchTask(QRunnable):
             from core.search.search_service import SearchService
             outcome = SearchService().search_playable(
                 self.query,
-                progress_cb=lambda msg: self.signals.progress.emit(msg),
+                progress_cb=lambda msg: self.signals.progress.emit(self.generation, msg),
                 cancel_event=self.cancel_event,
             )
             self.signals.finished.emit(self.generation, outcome)
@@ -305,8 +305,9 @@ class MainWindow(QMainWindow):
         self._active_search_task = task
         self._search_pool.start(task)
 
-    def _on_search_progress(self, message: str) -> None:
-        self.search_page.status.setText(message)
+    def _on_search_progress(self, generation: int, message: str) -> None:
+        if generation == self._search_generation:
+            self.search_page.status.setText(message)
 
     def _on_search_finished(self, generation: int, outcome) -> None:
         if generation != self._search_generation:
