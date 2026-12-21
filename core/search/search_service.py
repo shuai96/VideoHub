@@ -105,7 +105,8 @@ class SearchService:
         return variants
 
     def search_playable(self, query: str, max_candidates: int | None = None,
-                        progress_cb: Callable[[str], None] | None = None
+                        progress_cb: Callable[[str], None] | None = None,
+                        cancel_event: Event | None = None
                         ) -> PlayableSearchOutcome:
         """只返回真实可播放的源；找不到就换查询变体循环，直到找到或探满上限。
 
@@ -126,6 +127,9 @@ class SearchService:
         variants = self._query_variants(search_query)
 
         for vi, variant in enumerate(variants, 1):
+            if cancel_event and cancel_event.is_set():
+                logger.info("搜索任务已取消")
+                break
             if outcome.examined >= cap:
                 break
             raw: list[SearchResult] = []
@@ -167,6 +171,9 @@ class SearchService:
                         vi, variant, len(new), len(candidates), outcome.examined, cap)
 
             if candidates:
+                if cancel_event and cancel_event.is_set():
+                    logger.info("搜索任务在资源解析前取消")
+                    break
                 grouped = parse_resources_grouped([r.url for r in candidates])
                 for r in candidates:
                     entries = grouped.get(r.url, [])
