@@ -28,19 +28,16 @@ def test_navigation_sync(qapp):
         w.close()
 
 
-def test_data_flow(qapp):
+def test_empty_detail_does_not_fabricate_episodes(qapp):
+    from core.models import Work
     from ui.main_window import MainWindow
 
     w = MainWindow()
     try:
-        w._on_open_detail("不死法医")
-        assert _active(w) == ["detail"]
-        assert w.state.work.title == "不死法医"
-        assert "不死法医" in w.detail_page.title_label.text()
-        assert w.episode_page.grid.count() == 22
-        assert w.player_page.episode_list.count() == 22
+        w._on_detail_finished(0, Work("没有资源的作品"))
+        assert w.episode_page.grid.count() == 0
+        assert w.player_page.episode_list.count() == 0
     finally:
-        w.player_page.stop_playback()
         w.close()
 
 
