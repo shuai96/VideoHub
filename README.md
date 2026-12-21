@@ -15,9 +15,6 @@ cd /home/shuai/Projects/VideoHub
 # 搜索 + 解析
 .venv/bin/python main.py search "不死法医" --alias Forever 不朽法医 --parse
 
-# 离线验证核心链路
-.venv/bin/python main.py demo
-
 # 测试
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/ -q
 ```
@@ -38,7 +35,7 @@ app/                     配置与启动
 core/                    领域模型/搜索/解析/整合/播放
 database/                SQLAlchemy 模型与仓储
 ui/                      主窗口 + 六页面 + 深色 QSS + 状态中心
-tests/                   测试 + 真实 ddgr fixture
+tests/                   自动化测试
 ```
 
 ## 合规
