@@ -112,6 +112,10 @@ class PlayerPage(QWidget):
         self.fullscreen_btn = QPushButton("全屏")
         self.stop_btn = QPushButton("停止")
         self.favorite_btn = QPushButton("☆ 收藏")
+        self.retry_btn = QPushButton("重试播放")
+        self.retry_btn.setObjectName("control_button")
+        self.retry_btn.setVisible(False)
+        self.retry_btn.clicked.connect(self._retry_current)
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("card_subtitle")
         for b in (self.prev_btn, self.play_pause_btn, self.next_btn, self.speed_btn, self.fullscreen_btn, self.stop_btn, self.favorite_btn):
@@ -135,6 +139,7 @@ class PlayerPage(QWidget):
         extra = QHBoxLayout()
         extra.addWidget(self.stop_btn)
         extra.addWidget(self.favorite_btn)
+        extra.addWidget(self.retry_btn)
         extra.addWidget(QLabel("音量"))
         self.volume_slider = QSlider(Qt.Horizontal)
         self.volume_slider.setRange(0, 100)
@@ -464,6 +469,10 @@ class PlayerPage(QWidget):
     def _update_progress(self) -> None:
         if not self.player.is_running:
             self._progress_timer.stop()
+            if self._current_url:
+                self.video_placeholder.setText("播放器进程已退出\\n请检查播放日志，或点击“重试播放”")
+                self.video_placeholder.show()
+                self.retry_btn.setVisible(True)
             return
         pos, dur = self.player.time_pos, self.player.duration
         if dur > 0:
@@ -476,9 +485,35 @@ class PlayerPage(QWidget):
                 return
         self._save_progress(pos, dur)
 
+    def _retry_current(self) -> None:
+        if not self._current_url:
+            return
+        start_time = 0.0
+        if self._current and self._work:
+            try:
+                from database import repository as repo
+                episode_id = repo.get_episode_id(*self._current, self._work.title)
+                if episode_id:
+                    start_time = repo.load_progress(episode_id)
+            except Exception:
+                logger.exception("读取断点续播进度失败")
+        self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
+        self.player.wid = int(self.video_widget.winId())
+        if self.player.start(self._current_url, start_time=start_time, use_ytdl=True):
+            self.retry_btn.setVisible(False)
+            self.video_placeholder.hide()
+            self._progress_timer.start(1000)
+            self.player.set_volume(self.volume_slider.value())
+            self._highlight(*self._current) if self._current else None
+        else:
+            self.video_placeholder.setText("重试失败\\n请更换资源或检查网络连接")
+            self.video_placeholder.show()
+            self.retry_btn.setVisible(True)
+
     def _show_empty(self) -> None:
         self.title_label.setText("视频播放")
         self.video_placeholder.show()
+        self.retry_btn.setVisible(False)
         self.time_label.setText("00:00 / 00:00")
         self.seek_slider.setValue(0)
         self._current = None
@@ -495,6 +530,8 @@ class PlayerPage(QWidget):
         self._current = None
         self._current_url = None
         self.play_pause_btn.setText("▶ 播放")
+        self.title_label.setText(f"播放 · {self._work.title}" if self._work else "视频播放")
+        self.retry_btn.setVisible(False)
         self.time_label.setText("00:00 / 00:00")
         self.seek_slider.setValue(0)
         self.video_placeholder.show()
