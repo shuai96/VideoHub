@@ -20,6 +20,7 @@ from ui.app_state import AppState
 from ui.pages.detail_page import DetailPage
 from ui.pages.episode_page import EpisodePage
 from ui.pages.home_page import HomePage
+from ui.pages.library_page import LibraryPage
 from ui.pages.placeholder_page import PlaceholderPage
 from ui.pages.player_page import PlayerPage
 from ui.pages.search_page import SearchPage
@@ -211,9 +212,17 @@ class MainWindow(QMainWindow):
         self.player_page = PlayerPage(self.state)
         self._add_page("player", self.player_page)
 
-        self._add_page("library", PlaceholderPage("影视库", "本地影视库，支持收藏、分类与快速检索。", "P2"))
-        self._add_page("history", PlaceholderPage("观看历史", "记录观看过的影视与进度，支持继续观看。", "P2"))
-        self._add_page("favorites", PlaceholderPage("我的收藏", "收藏的影视作品列表。", "P2"))
+        self.library_page = LibraryPage(self.state, "library")
+        self.library_page.work_opened.connect(lambda: self.navigate("detail"))
+        self._add_page("library", self.library_page)
+
+        self.history_page = LibraryPage(self.state, "history")
+        self.history_page.play_requested.connect(self._on_play_requested)
+        self._add_page("history", self.history_page)
+
+        self.favorites_page = LibraryPage(self.state, "favorites")
+        self.favorites_page.work_opened.connect(lambda: self.navigate("detail"))
+        self._add_page("favorites", self.favorites_page)
         self._add_page("settings", SettingsPage())
 
         right_layout.addWidget(self.stack)
@@ -326,6 +335,8 @@ class MainWindow(QMainWindow):
             return
         self._current_work = work
         self.state.set_work(work)
+        self.library_page.refresh()
+        self.favorites_page.refresh()
         if not work.episodes:
             self.detail_page.completeness_label.setText(
                 "未从真实搜索结果中识别到剧集。请尝试搜索具体剧名或单集。"
