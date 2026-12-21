@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import Qt, QTimer, Slot
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
     QPushButton, QSlider, QVBoxLayout, QWidget,
@@ -58,6 +58,11 @@ class _FullscreenVideoWindow(QWidget):
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self.controls.hide)
+        self._last_mouse_pos = QCursor.pos()
+        self._mouse_poll_timer = QTimer(self)
+        self._mouse_poll_timer.setInterval(250)
+        self._mouse_poll_timer.timeout.connect(self._poll_mouse)
+        self._mouse_poll_timer.start()
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key_Escape, Qt.Key_F11):
@@ -77,6 +82,12 @@ class _FullscreenVideoWindow(QWidget):
     def mouseMoveEvent(self, event) -> None:
         self.show_controls()
         super().mouseMoveEvent(event)
+
+    def _poll_mouse(self) -> None:
+        pos = QCursor.pos()
+        if pos != self._last_mouse_pos and self.geometry().contains(pos):
+            self.show_controls()
+        self._last_mouse_pos = pos
 
 
 class _VideoSurface(QWidget):
