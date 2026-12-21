@@ -20,41 +20,87 @@ logger = logging.getLogger(__name__)
 class _FullscreenVideoWindow(QWidget):
     """独立的视频全屏承载窗口，不改变应用主窗口状态。"""
 
-    def __init__(self, exit_callback, parent=None) -> None:
+    def __init__(self, page, parent=None) -> None:
         super().__init__(parent, Qt.Window | Qt.FramelessWindowHint)
-        self._exit_callback = exit_callback
+        self.page = page
         self.setObjectName("fullscreen_video_window")
         self.setStyleSheet("background-color: #000000;")
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setMouseTracking(True)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.controls = QWidget()
+        self.controls.setStyleSheet(
+            "QWidget { background-color: #171820; color: #F4F4F7; }"
+            "QPushButton { background-color: #292a36; border: 0; padding: 9px 14px; border-radius: 7px; }"
+        )
+        row = QHBoxLayout(self.controls)
+        self.prev_button = QPushButton("上一集")
+        self.play_button = QPushButton("暂停")
+        self.next_button = QPushButton("下一集")
+        self.exit_button = QPushButton("退出全屏")
+        self.seek_slider = QSlider(Qt.Horizontal)
+        self.seek_slider.setRange(0, 1000)
+        self.time_label = QLabel("00:00 / 00:00")
+        self.prev_button.clicked.connect(page.play_prev)
+        self.play_button.clicked.connect(page.toggle_pause)
+        self.next_button.clicked.connect(page.play_next)
+        self.exit_button.clicked.connect(page._exit_fullscreen)
+        self.seek_slider.sliderMoved.connect(page._on_seek)
+        for widget in (self.prev_button, self.play_button, self.next_button):
+            row.addWidget(widget)
+        row.addWidget(self.seek_slider, 1)
+        row.addWidget(self.time_label)
+        row.addWidget(self.exit_button)
+        root.addWidget(self.controls)
+        self.controls.hide()
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self.controls.hide)
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key_Escape, Qt.Key_F11):
-            self._exit_callback()
+            self.page._exit_fullscreen()
             event.accept()
             return
         super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        self._exit_callback()
+        self.page._exit_fullscreen()
         event.accept()
+
+    def show_controls(self) -> None:
+        self.controls.show()
+        self._hide_timer.start(2800)
+
+    def mouseMoveEvent(self, event) -> None:
+        self.show_controls()
+        super().mouseMoveEvent(event)
 
 
 class _VideoSurface(QWidget):
     """可接收双击及全屏退出快捷键的视频承载控件。"""
 
-    def __init__(self, fullscreen_exit, parent=None) -> None:
+    def __init__(self, fullscreen_toggle, mouse_activity, parent=None) -> None:
         super().__init__(parent)
-        self._fullscreen_exit = fullscreen_exit
+        self._fullscreen_toggle = fullscreen_toggle
+        self._mouse_activity = mouse_activity
         self.fullscreen_active = False
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setMouseTracking(True)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        self._fullscreen_exit()
+        self._fullscreen_toggle()
         event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        self._mouse_activity()
+        super().mouseMoveEvent(event)
 
     def keyPressEvent(self, event) -> None:
         if self.fullscreen_active and event.key() in (Qt.Key_Escape, Qt.Key_F11):
-            self._fullscreen_exit()
+            self._fullscreen_toggle()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -93,7 +139,7 @@ class PlayerPage(QWidget):
         body.setSpacing(16)
 
         left = QVBoxLayout()
-        self.video_widget = _VideoSurface(self._toggle_fullscreen)
+        self.video_widget = _VideoSurface(self._toggle_fullscreen, self._show_fullscreen_controls)
         self.video_widget.setObjectName("video_widget")
         self.video_widget.setMinimumSize(640, 360)
         self.video_placeholder = QLabel("选择一集开始播放\n\n（MPV 内核 · 倍速 / 全屏 / 进度记忆）")
@@ -295,6 +341,10 @@ class PlayerPage(QWidget):
             self.player.pause()
         self.play_pause_btn.setText("▶ 播放" if paused else "⏸ 暂停")
 
+    def _show_fullscreen_controls(self) -> None:
+        if self._fullscreen_window:
+            self._fullscreen_window.show_controls()
+
     def _toggle_fullscreen(self) -> None:
         if self._fullscreen:
             self._exit_fullscreen()
@@ -306,12 +356,10 @@ class PlayerPage(QWidget):
             return
         pos, paused, speed = self._capture_playback_state()
         self.player.stop()
-        self._fullscreen_window = _FullscreenVideoWindow(self._exit_fullscreen)
-        layout = QVBoxLayout(self._fullscreen_window)
-        layout.setContentsMargins(0, 0, 0, 0)
+        self._fullscreen_window = _FullscreenVideoWindow(self)
         self.video_widget.setMinimumSize(1, 1)
         self.video_widget.setParent(self._fullscreen_window)
-        layout.addWidget(self.video_widget)
+        self._fullscreen_window.layout().insertWidget(0, self.video_widget, 1)
         self.video_widget.show()
         self._fullscreen = True
         self.video_widget.fullscreen_active = True
@@ -324,6 +372,7 @@ class PlayerPage(QWidget):
             shortcut.activated.connect(self._exit_fullscreen)
             self._fullscreen_shortcuts.append(shortcut)
         self.video_widget.setFocus()
+        self._fullscreen_window.show_controls()
         if self._current_url:
             self._restart_for_surface(pos, paused, speed)
 
@@ -476,8 +525,14 @@ class PlayerPage(QWidget):
             return
         pos, dur = self.player.time_pos, self.player.duration
         if dur > 0:
-            self.seek_slider.setValue(int(pos / dur * 1000))
+            progress = int(pos / dur * 1000)
+            self.seek_slider.setValue(progress)
             self.time_label.setText(f"{_fmt(pos)} / {_fmt(dur)}")
+            if self._fullscreen_window:
+                if not self._fullscreen_window.seek_slider.isSliderDown():
+                    self._fullscreen_window.seek_slider.setValue(progress)
+                self._fullscreen_window.time_label.setText(f"{_fmt(pos)} / {_fmt(dur)}")
+                self._fullscreen_window.play_button.setText("播放" if self.player.paused else "暂停")
             if (self.auto_next_check.isChecked() and not self._auto_advanced_current
                     and pos >= dur - 1.5):
                 self._auto_advanced_current = True
