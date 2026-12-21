@@ -55,7 +55,7 @@ class LibraryPage(QWidget):
                     item.setData(Qt.UserRole, (row["title"], row["season"], row["number"]))
                     self.items.addItem(item)
             else:
-                rows = repo.list_favorites() if self.mode == "favorites" else []
+                rows = repo.list_favorites() if self.mode == "favorites" else repo.list_works()
                 for row in rows:
                     suffix = f' ({row["year"]})' if row["year"] else ""
                     item = QListWidgetItem(row["title"] + suffix)
