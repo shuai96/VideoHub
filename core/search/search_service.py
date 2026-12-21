@@ -152,82 +152,80 @@ class SearchService:
         seen: set[str] = set()
         variants = self._query_variants(search_query)
 
-        for vi, variant in enumerate(variants, 1):
-            if cancel_event and cancel_event.is_set():
-                logger.info("搜索任务已取消")
-                break
-            if outcome.examined >= cap:
-                break
-            raw: list[SearchResult] = []
-            providers = []
-            if not self.force_fallback:
-                providers.append(("ddgr", self.ddgr))
-            if settings.fallback_search_enabled:
-                providers.append(("Bing", self.bing))
+        # 对所有通用查询变体做有限并发扇出，避免逐个等待搜索源超时。
+        # 不对视频站点写死 site: 过滤；每个变体同时询问 ddgr 与 Bing。
+        providers = []
+        if not self.force_fallback:
+            providers.append(("ddgr", self.ddgr))
+        if settings.fallback_search_enabled:
+            providers.append(("Bing", self.bing))
 
-            # 主源与降级源并发请求，避免等待一个搜索源超时后才启动另一个。
-            if providers:
-                with ThreadPoolExecutor(max_workers=len(providers)) as executor:
-                    futures = {
-                        executor.submit(provider.search, variant): name
-                        for name, provider in providers
-                    }
-                    for future in as_completed(futures):
-                        name = futures[future]
-                        try:
-                            found = future.result()
-                            raw.extend(found)
-                            logger.info("%s「%s」返回 %d 条", name, variant, len(found))
-                        except DDGRUnavailableError as exc:
-                            logger.warning("ddgr 不可用：%s", exc)
-                        except Exception:
-                            logger.exception("%s 搜索失败：%s", name, variant)
-            if not raw:
-                continue
+        tasks = [
+            (variant, name, provider)
+            for variant in variants
+            for name, provider in providers
+        ]
+        raw: list[SearchResult] = []
+        if tasks:
+            with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as executor:
+                futures = {
+                    executor.submit(provider.search, variant): (variant, name)
+                    for variant, name, provider in tasks
+                    if not (cancel_event and cancel_event.is_set())
+                }
+                completed = 0
+                for future in as_completed(futures):
+                    variant, name = futures[future]
+                    completed += 1
+                    if cancel_event and cancel_event.is_set():
+                        logger.info("搜索任务已取消，停止收集新结果")
+                        continue
+                    try:
+                        found = future.result()
+                        raw.extend(found)
+                        logger.info("%s「%s」返回 %d 条（%d/%d）",
+                                    name, variant, len(found), completed, len(futures))
+                    except DDGRUnavailableError as exc:
+                        logger.warning("ddgr 不可用：%s", exc)
+                    except Exception:
+                        logger.exception("%s 搜索失败：%s", name, variant)
+                    if progress_cb:
+                        progress_cb(
+                            f"全网检索中：已完成 {completed}/{len(futures)} 个搜索请求，"
+                            f"累计收集 {len(raw)} 条线索"
+                        )
 
-            new: list[SearchResult] = []
-            for r in self.deduplicate(raw):
-                key = _url_key(r.url)
-                if key in seen:
-                    continue
-                seen.add(key)
-                new.append(r)
-            if not new:
-                continue
-            outcome.context.extend(new)
-            outcome.pages = vi
-
+        if not (cancel_event and cancel_event.is_set()):
+            unique_results = self.deduplicate(raw)
+            outcome.context.extend(unique_results)
+            outcome.pages = len(variants)
             candidates = [
-                r for r in new
-                if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
-                and svc.is_relevant(f"{r.title} {r.snippet}")
+                result for result in unique_results
+                if result.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
+                and svc.is_relevant(f"{result.title} {result.snippet}")
             ]
-            candidates = candidates[: cap - outcome.examined]
-            outcome.examined += len(candidates)
-            logger.info("变体%d「%s」：新增 %d 条，视频候选 %d 条（累计探测 %d/%d）",
-                        vi, variant, len(new), len(candidates), outcome.examined, cap)
+            candidates = candidates[:cap]
+            outcome.examined = len(candidates)
+            logger.info("全网检索收集 %d 条线索，剧集相关视频页 %d 条（候选上限 %d）",
+                        len(unique_results), len(candidates), cap)
 
-            if candidates:
-                if cancel_event and cancel_event.is_set():
-                    logger.info("搜索任务在资源解析前取消")
-                    break
-                grouped = parse_resources_grouped([r.url for r in candidates])
-                for r in candidates:
-                    entries = grouped.get(r.url, [])
+            if candidates and not (cancel_event and cancel_event.is_set()):
+                grouped = parse_resources_grouped([result.url for result in candidates])
+                for result in candidates:
+                    entries = grouped.get(result.url, [])
                     outcome.parsed.extend(entries)
-                    if any(p.playable for p in entries):
-                        r.raw["verified_playable"] = True
-                        outcome.playable.append(r)
-                        logger.info("验证可播放：%s | %s", r.title[:40], r.url[:60])
+                    if any(item.playable for item in entries):
+                        result.raw["verified_playable"] = True
+                        outcome.playable.append(result)
+                logger.info("资源解析完成：%d 个页面中 %d 个可播放",
+                            len(candidates), len(outcome.playable))
 
-            if progress_cb:
-                progress_cb(
-                    f"查询{vi}/{len(variants)}「{variant}」：已探测 {outcome.examined}/{cap} 条，"
-                    f"找到 {len(outcome.playable)} 个可播放源"
-                )
-            if outcome.playable:
-                logger.info("第 %d 个查询变体累计找到 %d 个可播放页面，继续检索其他集和平台",
-                            vi, len(outcome.playable))
+        if progress_cb:
+            progress_cb(
+                f"全网检索完成：{len(outcome.context)} 条线索，"
+                f"解析 {outcome.examined} 个剧集相关页面，"
+                f"找到 {len(outcome.playable)} 个可播放入口"
+            )
 
         logger.info("可播放验证搜索结束：%d 个可播放源 / 探测 %d 条候选 / %d 个变体",
                     len(outcome.playable), outcome.examined, outcome.pages)
