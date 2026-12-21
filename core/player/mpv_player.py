@@ -147,8 +147,9 @@ class MpvPlayer:
         payload = json.dumps({"command": list(args), "request_id": rid}) + "\n"
         try:
             self._sock.sendall(payload.encode("utf-8"))
-            self._sock.settimeout(2.0)
-            deadline = time.time() + 2.0
+            # UI 线程上的 IPC 查询必须快速失败，避免网络卡顿时冻结界面。
+            self._sock.settimeout(0.35)
+            deadline = time.time() + 0.35
             while time.time() < deadline:
                 while "\n" in self._buffer:
                     line, self._buffer = self._buffer.split("\n", 1)
@@ -174,6 +175,24 @@ class MpvPlayer:
     def get_property(self, name: str) -> Any:
         resp = self._command("get_property", name)
         return resp.get("data") if resp and resp.get("error") == "success" else None
+
+    def get_tracks(self) -> list[dict[str, Any]]:
+        """返回 MPV 当前音轨/字幕轨信息。"""
+        tracks = self.get_property("track-list")
+        return tracks if isinstance(tracks, list) else []
+
+    def select_track(self, track_type: str, track_id: int | str | None) -> None:
+        """切换音轨/字幕轨；字幕可传 'no' 关闭。"""
+        if track_type not in ("aid", "sid"):
+            raise ValueError("track_type must be 'aid' or 'sid'")
+        self.set_property(track_type, track_id if track_id is not None else "no")
+
+    def set_mute(self, muted: bool) -> None:
+        self.set_property("mute", bool(muted))
+
+    @property
+    def muted(self) -> bool:
+        return bool(self.get_property("mute"))
 
     def set_property(self, name: str, value: Any) -> None:
         self._command("set_property", name, value)
