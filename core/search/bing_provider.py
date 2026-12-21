@@ -11,7 +11,7 @@ import httpx
 
 from app.config import settings
 from core.models import SearchResult
-from core.search.ddgr_provider import classify_result
+from core.search.ddgr_provider import classify_result, normalize_url
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +31,9 @@ class BingProvider:
         self.timeout = timeout or settings.search_timeout
         self.max_results = max_results or settings.search_max_results
 
-    def search(self, query: str) -> list[SearchResult]:
-        url = f"https://www.bing.com/search?q={quote(query)}&count={self.max_results}"
+    def search(self, query: str, first: int = 1) -> list[SearchResult]:
+        url = (f"https://www.bing.com/search?q={quote(query)}"
+               f"&count={self.max_results}&first={max(1, first)}")
         logger.info("[bing] 请求：%s（超时 %ss）", url, self.timeout)
         started = time.monotonic()
         try:
@@ -53,7 +54,7 @@ class BingProvider:
 
         results = []
         for m in _ITEM_RE.finditer(resp.text):
-            link = html.unescape(m.group("url"))
+            link = normalize_url(html.unescape(m.group("url")))
             title = _strip(m.group("title"))
             snippet = _strip(m.group("snippet") or "")
             if not link.startswith("http") or not title:

@@ -43,10 +43,11 @@ NAV_ITEMS = [
 class _SearchSignals(QObject):
     finished = Signal(int, object)
     failed = Signal(int, str)
+    progress = Signal(str)
 
 
 class _SearchTask(QRunnable):
-    """在线程池执行耗时搜索，结果通过 Qt signal 回到 UI 线程。"""
+    """在线程池执行「搜索+可播放验证循环」，结果通过 Qt signal 回到 UI 线程。"""
 
     def __init__(self, query: str, generation: int) -> None:
         super().__init__()
@@ -57,21 +58,29 @@ class _SearchTask(QRunnable):
     def run(self) -> None:
         try:
             from core.search.search_service import SearchService
-            results = SearchService().search(self.query)
-            self.signals.finished.emit(self.generation, results)
+            outcome = SearchService().search_playable(
+                self.query,
+                progress_cb=lambda msg: self.signals.progress.emit(msg),
+            )
+            self.signals.finished.emit(self.generation, outcome)
         except Exception as exc:
             logger.exception("搜索任务失败")
             self.signals.failed.emit(self.generation, str(exc))
 
 
 class _DetailTask(QRunnable):
-    """从真实搜索结果解析剧集，不构造虚拟资源。"""
+    """从真实搜索结果解析剧集，不构造虚拟资源。
 
-    def __init__(self, title: str, results: list[SearchResult], generation: int) -> None:
+    搜索阶段已验证过的解析结果直接复用，避免重复 yt-dlp 解析。
+    """
+
+    def __init__(self, title: str, results: list[SearchResult], generation: int,
+                 parsed: list | None = None) -> None:
         super().__init__()
         self.title = title
         self.results = results
         self.generation = generation
+        self.parsed = parsed
         self.signals = _SearchSignals()
 
     def run(self) -> None:
@@ -81,12 +90,15 @@ class _DetailTask(QRunnable):
             from core.parser.resource_parser import parse_resources
 
             service = EpisodeService(self.title)
-            targets = [
-                r for r in self.results
-                if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
-                and service.is_relevant(f"{r.title} {r.snippet}")
-            ]
-            parsed = parse_resources([r.url for r in targets])
+            if self.parsed is not None:
+                parsed = self.parsed
+            else:
+                targets = [
+                    r for r in self.results
+                    if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
+                    and service.is_relevant(f"{r.title} {r.snippet}")
+                ]
+                parsed = parse_resources([r.url for r in targets])
             work = service.build_work(self.results, parsed)
             self.signals.finished.emit(self.generation, work)
         except Exception as exc:
@@ -102,6 +114,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1100, 700)
         self.state = AppState(self)
         self._current_work: Work | None = None
+        self._last_outcome = None
         self._search_timer: QTimer | None = None
         self._pending_query = ""
         self._search_generation = 0
@@ -257,16 +270,23 @@ class MainWindow(QMainWindow):
             logger.exception("写入搜索历史失败")
         self._search_generation += 1
         generation = self._search_generation
+        self.search_page.status.setText("正在搜索并验证可播放源，找不到会自动翻页继续…")
         task = _SearchTask(query, generation)
         task.signals.finished.connect(self._on_search_finished)
         task.signals.failed.connect(self._on_search_failed)
+        task.signals.progress.connect(self._on_search_progress)
         self._search_pool.start(task)
 
-    def _on_search_finished(self, generation: int, results: list[SearchResult]) -> None:
+    def _on_search_progress(self, message: str) -> None:
+        self.search_page.status.setText(message)
+
+    def _on_search_finished(self, generation: int, outcome) -> None:
         if generation != self._search_generation:
             return
-        logger.info("UI 搜索完成：%d 条结果", len(results))
-        self.search_page.on_results(results)
+        logger.info("UI 搜索完成：%d 个可播放源（探测 %d 条候选）",
+                    len(outcome.playable), outcome.examined)
+        self._last_outcome = outcome
+        self.search_page.on_results(outcome.playable, examined=outcome.examined)
 
     def _on_search_failed(self, generation: int, message: str) -> None:
         if generation != self._search_generation:
@@ -284,7 +304,14 @@ class MainWindow(QMainWindow):
         self.detail_page.original_label.setText("正在解析真实搜索结果…")
         self.detail_page.completeness_label.setText("正在识别剧集与可播放资源，请稍候。")
         self._detail_generation += 1
-        task = _DetailTask(title, list(self.search_page._results_data), self._detail_generation)
+        # 用完整上下文（含作品/资讯元数据）构建详情；复用搜索阶段已验证的解析结果。
+        if self._last_outcome is not None:
+            results = list(self._last_outcome.context)
+            parsed = list(self._last_outcome.parsed)
+        else:
+            results = list(self.search_page._results_data)
+            parsed = None
+        task = _DetailTask(title, results, self._detail_generation, parsed=parsed)
         task.signals.finished.connect(self._on_detail_finished)
         task.signals.failed.connect(self._on_detail_failed)
         self._search_pool.start(task)
@@ -320,10 +347,59 @@ class MainWindow(QMainWindow):
 _INSTANCE_KEY = "videosearch_single_instance_7f3a9c"
 
 
+def _preload_xcb_deps() -> None:
+    """Qt xcb 插件依赖 libxcb-cursor.so.0。
+
+    系统未安装 libxcb-cursor0 时，预加载项目内置副本（.deps/，来自官方 deb 解包），
+    以 RTLD_GLOBAL 注册其 SONAME，使 libqxcb.so 的依赖得到满足。
+    """
+    import ctypes
+    import ctypes.util
+
+    if ctypes.util.find_library("xcb-cursor"):
+        return
+    bundled = (PROJECT_ROOT / ".deps" / "libxcb-cursor0" / "usr" / "lib"
+               / "x86_64-linux-gnu" / "libxcb-cursor.so.0.0.0")
+    if bundled.exists():
+        try:
+            ctypes.CDLL(str(bundled), mode=ctypes.RTLD_GLOBAL)
+            logger.info("系统缺 libxcb-cursor0，已预加载内置副本：%s", bundled)
+        except OSError as exc:
+            logger.warning("预加载内置 libxcb-cursor 失败：%s", exc)
+    else:
+        logger.warning(
+            "系统缺 libxcb-cursor0 且无内置副本，xcb 可能无法加载。"
+            "可执行：sudo apt install libxcb-cursor0"
+        )
+
+
+def _ensure_embeddable_platform() -> None:
+    """MPV --wid 只能嵌入 X11 窗口，Wayland 原生表面无法嵌入。
+
+    Wayland 会话下强制 Qt 走 Xwayland(xcb)，使视频区成为真实 X11 窗口，
+    MPV 得以嵌入 UI 内播放。用户显式指定 QT_QPA_PLATFORM 时尊重其选择。
+    """
+    import os
+
+    explicit = os.environ.get("QT_QPA_PLATFORM")
+    if explicit:
+        if explicit == "xcb":
+            _preload_xcb_deps()
+        return
+    if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
+        _preload_xcb_deps()
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+        logger.info("Wayland 会话：Qt 改用 xcb(Xwayland)，MPV 将嵌入界面内播放")
+    elif os.environ.get("DISPLAY"):
+        # X11 会话：Qt 默认即 xcb，同样确保依赖齐全
+        _preload_xcb_deps()
+
+
 def run_app(log_level: str | None = None, log_commands: bool | None = None) -> None:
     from app.bootstrap import bootstrap
 
     bootstrap(log_level=log_level, log_commands=log_commands)
+    _ensure_embeddable_platform()
     app = QApplication(sys.argv)
 
     probe = QLocalSocket()

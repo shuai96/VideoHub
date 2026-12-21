@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -34,6 +35,21 @@ class YTDLPParser:
         ]
 
     def parse(self, url: str, default_season: int | None = None) -> ParsedResource:
+        # 并发解析时站点可能限流（如 CCTV 间歇性 No video formats found），
+        # 单独请求却成功。失败自动退避重试，避免把真实可播放源误判为不可播放。
+        resource = ParsedResource(url=url, error="未解析")
+        for attempt in range(3):
+            resource = self._parse_once(url, default_season)
+            if resource.playable or resource.raw.get("is_playlist"):
+                return resource
+            if attempt < 2:
+                delay = 2.0 * (attempt + 1)
+                logger.info("解析未获直链（%s），%.0fs 后重试 %d/3：%s",
+                            (resource.error or "无格式")[:60], delay, attempt + 2, url[:60])
+                time.sleep(delay)
+        return resource
+
+    def _parse_once(self, url: str, default_season: int | None = None) -> ParsedResource:
         cmd = self._build_command(url)
         result = run_command(cmd, timeout=self.timeout, label="yt-dlp")
         if result.error:

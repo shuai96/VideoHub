@@ -20,8 +20,22 @@ logger = logging.getLogger(__name__)
 def parse_resources(urls: list[str], default_season: int | None = None,
                     max_workers: int | None = None) -> list[ParsedResource]:
     """解析一批页面 URL，合集自动展开为分集资源。"""
+    grouped = parse_resources_grouped(urls, default_season, max_workers)
+    out: list[ParsedResource] = []
+    for entries in grouped.values():
+        out.extend(entries)
+    return out
+
+
+def parse_resources_grouped(urls: list[str], default_season: int | None = None,
+                            max_workers: int | None = None
+                            ) -> dict[str, list[ParsedResource]]:
+    """按源页 URL 分组返回解析结果：{输入URL: [该页解析/展开出的资源]}。
+
+    供搜索阶段逐候选判定「是否真实可播放」。
+    """
     if not urls:
-        return []
+        return {}
     parser = YTDLPParser()
     playlist = PlaylistParser()
     workers = max_workers or settings.max_parse_workers
@@ -54,14 +68,15 @@ def parse_resources(urls: list[str], default_season: int | None = None,
                     expanded[u] = []
 
     # 3) 汇总：合集用展开后的分集替换；展开失败则保留原资源作为整体入口。
-    out: list[ParsedResource] = []
+    grouped: dict[str, list[ParsedResource]] = {}
     for res in singles:
         if res.raw.get("is_playlist"):
             entries = expanded.get(res.url) or []
             if entries:
-                out.extend(entries)
+                grouped[res.url] = entries
                 continue
             logger.info("合集未能展开为分集，保留整体资源：%s", res.url)
-        out.append(res)
-    logger.info("资源解析完成：%d 个页面 → %d 条分集资源", len(urls), len(out))
-    return out
+        grouped[res.url] = [res]
+    logger.info("资源解析完成：%d 个页面 → %d 条分集资源",
+                len(urls), sum(len(v) for v in grouped.values()))
+    return grouped

@@ -1,10 +1,19 @@
-"""搜索服务：ddgr 主源 + Bing 降级，去重与混合排序。"""
+"""搜索服务：ddgr 主源 + Bing 降级，去重与混合排序。
+
+search_playable：只展示真实可播放的源。逐页搜索 → yt-dlp 验证 →
+无可播放源则翻页继续，直到找到或探测满上限（默认 300 条视频候选，
+资讯/作品不计数、不展示）。
+"""
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
+from typing import Callable
+from urllib.parse import urlparse
 
 from app.config import settings
-from core.models import ResultCategory, SearchResult
+from core.models import ParsedResource, ResultCategory, SearchResult
+from core.parser.episode_extractor import core_title
 from core.parser.ytdlp_parser import YTDLPParser
 from core.search.bing_provider import BingProvider
 from core.search.ddgr_provider import DDGRProvider, DDGRUnavailableError
@@ -16,9 +25,29 @@ _CATEGORY_WEIGHT = {
     ResultCategory.WORK: 2, ResultCategory.INFO: 3,
 }
 _PLATFORM_ORDER = [
-    "bilibili", "tencent", "youtube", "iqiyi", "youku", "mgtv",
+    "bilibili", "tencent", "youtube", "iqiyi", "youku", "mgtv", "cctv",
     "sogou", "baidu", "other",
 ]
+
+
+@dataclass
+class PlayableSearchOutcome:
+    """可播放验证搜索的结果。
+
+    playable：已验证可播放、供展示的源；
+    context：全部原始结果（含作品/资讯，仅内部用于元数据识别，不展示）；
+    parsed：验证阶段已解析的资源（详情阶段复用，避免重复解析）。
+    """
+    playable: list[SearchResult] = field(default_factory=list)
+    context: list[SearchResult] = field(default_factory=list)
+    parsed: list[ParsedResource] = field(default_factory=list)
+    examined: int = 0
+    pages: int = 0
+
+
+def _url_key(url: str) -> str:
+    p = urlparse(url)
+    return f"{p.scheme}://{p.netloc}{p.path}".rstrip("/")
 
 
 class SearchService:
@@ -32,10 +61,16 @@ class SearchService:
         self.force_fallback = force_fallback
 
     def search(self, query: str) -> list[SearchResult]:
+        # 用核心剧名搜索：剥离「全集/22集/在线观看」等修饰词。
+        # 带空格和修饰词的长短语会让 Bing 返回跑偏的结果（如单字字典条目），
+        # 搜核心剧名才能拿到真实的影视/视频页面。
+        search_query = core_title(query) or query
+        if search_query != query:
+            logger.info("搜索查询净化：%r → %r", query, search_query)
         raw_results: list[SearchResult] = []
         if not self.force_fallback:
             try:
-                raw_results = self.ddgr.search(query)
+                raw_results = self.ddgr.search(search_query)
                 logger.info("ddgr 返回 %d 条候选结果", len(raw_results))
             except DDGRUnavailableError as exc:
                 logger.warning("ddgr 不可用，切换降级源：%s", exc)
@@ -45,7 +80,7 @@ class SearchService:
         results = self.deduplicate(raw_results)
         if not self.filter_playable(results) and settings.fallback_search_enabled:
             try:
-                fallback = self.bing.search(query)
+                fallback = self.bing.search(search_query)
                 logger.info("Bing 返回 %d 条候选结果", len(fallback))
                 results = self.deduplicate(results + fallback)
             except Exception:
@@ -54,6 +89,106 @@ class SearchService:
         video_count = len(self.filter_playable(results))
         logger.info("搜索结果：%d 条（其中视频页面 %d 条）", len(results), video_count)
         return self.mixed_sort(results)
+
+    @staticmethod
+    def _query_variants(q: str) -> list[str]:
+        """循环查询的变体序列：通用词 + 各视频平台站内限定。
+
+        Bing 对 first 偏移翻页可能返回重复结果（实测被忽略），
+        用查询变体获得真实的新结果，直到找到可播放源。
+        """
+        variants = [q, f"{q} 全集", f"{q} 在线观看", f"{q} 完整版", f"{q} 第1集"]
+        sites = ["bilibili.com", "youtube.com", "v.qq.com",
+                 "iqiyi.com", "youku.com", "mgtv.com"]
+        variants += [f"{q} site:{s}" for s in sites]
+        variants += [f"{q} 全集 site:{s}" for s in sites]
+        return variants
+
+    def search_playable(self, query: str, max_candidates: int | None = None,
+                        progress_cb: Callable[[str], None] | None = None
+                        ) -> PlayableSearchOutcome:
+        """只返回真实可播放的源；找不到就换查询变体循环，直到找到或探满上限。
+
+        - 资讯/作品条目不展示、不计数，仅留在 context 供元数据识别。
+        - 视频候选先按剧名过滤干扰项，再用 yt-dlp 实际验证可播放性。
+        - 第 1 个变体优先 ddgr，其余/降级用 Bing。
+        """
+        from core.episodes.episode_service import EpisodeService
+        from core.parser.resource_parser import parse_resources_grouped
+
+        cap = max_candidates or settings.search_max_candidates
+        search_query = core_title(query) or query
+        if search_query != query:
+            logger.info("搜索查询净化：%r → %r", query, search_query)
+        svc = EpisodeService(search_query)
+        outcome = PlayableSearchOutcome()
+        seen: set[str] = set()
+        variants = self._query_variants(search_query)
+
+        for vi, variant in enumerate(variants, 1):
+            if outcome.examined >= cap:
+                break
+            raw: list[SearchResult] = []
+            if vi == 1 and not self.force_fallback:
+                try:
+                    raw = self.ddgr.search(variant)
+                    logger.info("ddgr「%s」返回 %d 条", variant, len(raw))
+                except DDGRUnavailableError as exc:
+                    logger.warning("ddgr 不可用，切换降级源：%s", exc)
+            if not raw and settings.fallback_search_enabled:
+                try:
+                    raw = self.bing.search(variant)
+                    logger.info("Bing「%s」返回 %d 条", variant, len(raw))
+                except Exception:
+                    logger.exception("Bing 搜索失败")
+            if not raw:
+                continue
+
+            new: list[SearchResult] = []
+            for r in self.deduplicate(raw):
+                key = _url_key(r.url)
+                if key in seen:
+                    continue
+                seen.add(key)
+                new.append(r)
+            if not new:
+                continue
+            outcome.context.extend(new)
+            outcome.pages = vi
+
+            candidates = [
+                r for r in new
+                if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
+                and svc.is_relevant(f"{r.title} {r.snippet}")
+            ]
+            candidates = candidates[: cap - outcome.examined]
+            outcome.examined += len(candidates)
+            logger.info("变体%d「%s」：新增 %d 条，视频候选 %d 条（累计探测 %d/%d）",
+                        vi, variant, len(new), len(candidates), outcome.examined, cap)
+
+            if candidates:
+                grouped = parse_resources_grouped([r.url for r in candidates])
+                for r in candidates:
+                    entries = grouped.get(r.url, [])
+                    outcome.parsed.extend(entries)
+                    if any(p.playable for p in entries):
+                        r.raw["verified_playable"] = True
+                        outcome.playable.append(r)
+                        logger.info("验证可播放：%s | %s", r.title[:40], r.url[:60])
+
+            if progress_cb:
+                progress_cb(
+                    f"查询{vi}/{len(variants)}「{variant}」：已探测 {outcome.examined}/{cap} 条，"
+                    f"找到 {len(outcome.playable)} 个可播放源"
+                )
+            if outcome.playable:
+                logger.info("已找到可播放源，停止循环（第 %d 个查询变体）", vi)
+                break
+
+        logger.info("可播放验证搜索结束：%d 个可播放源 / 探测 %d 条候选 / %d 个变体",
+                    len(outcome.playable), outcome.examined, outcome.pages)
+        outcome.playable = self.mixed_sort(outcome.playable)
+        return outcome
 
     def filter_playable(self, results: list[SearchResult]) -> list[SearchResult]:
         """筛选视频页面类型，不以 yt-dlp 是否返回直链作为搜索门槛。

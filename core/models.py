@@ -27,6 +27,7 @@ class Platform(str, Enum):
     IQIYI = "iqiyi"
     YOUKU = "youku"
     MGTV = "mgtv"
+    CCTV = "cctv"
     SOGOU = "sogou"
     BAIDU = "baidu"
     OTHER = "other"
@@ -37,8 +38,8 @@ class Platform(str, Enum):
             Platform.BILIBILI: "哔哩哔哩", Platform.YOUTUBE: "YouTube",
             Platform.TENCENT: "腾讯视频", Platform.IQIYI: "爱奇艺",
             Platform.YOUKU: "优酷", Platform.MGTV: "芒果TV",
-            Platform.SOGOU: "搜狗视频", Platform.BAIDU: "百度",
-            Platform.OTHER: "其他",
+            Platform.CCTV: "央视网", Platform.SOGOU: "搜狗视频",
+            Platform.BAIDU: "百度", Platform.OTHER: "其他",
         }[self]
 
 

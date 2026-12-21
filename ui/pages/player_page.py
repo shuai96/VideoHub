@@ -52,7 +52,9 @@ class PlayerPage(QWidget):
         self.video_placeholder = QLabel("选择一集开始播放\n\n（MPV 内核 · 倍速 / 全屏 / 进度记忆）")
         self.video_placeholder.setObjectName("video_placeholder")
         self.video_placeholder.setAlignment(Qt.AlignCenter)
-        self.video_placeholder.setParent(self.video_widget)
+        video_layout = QVBoxLayout(self.video_widget)
+        video_layout.setContentsMargins(0, 0, 0, 0)
+        video_layout.addWidget(self.video_placeholder)
         left.addWidget(self.video_widget, stretch=1)
 
         controls = QHBoxLayout()
@@ -69,7 +71,7 @@ class PlayerPage(QWidget):
         self.play_pause_btn.clicked.connect(self.toggle_pause)
         self.next_btn.clicked.connect(self.play_next)
         self.speed_btn.clicked.connect(self._cycle_speed)
-        self.fullscreen_btn.clicked.connect(self.player.toggle_fullscreen)
+        self.fullscreen_btn.clicked.connect(self._toggle_fullscreen)
         controls.addWidget(self.prev_btn)
         controls.addWidget(self.play_pause_btn)
         controls.addWidget(self.next_btn)
@@ -125,22 +127,10 @@ class PlayerPage(QWidget):
         episode_id = repo.get_episode_id(season, number)
         start_time = repo.load_progress(episode_id) if episode_id else 0.0
 
-        # mpv --wid embeds into X11/Win32 windows, but a Qt Wayland
-        # surface is not a valid X11 window ID. On Wayland, let MPV open its
-        # own window; on X11, embed it in this widget.
-        import os
-        is_wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and (
-            os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
-        )
-        if is_wayland:
-            self.player.wid = None
-            self.video_placeholder.setText(
-                "正在启动 MPV 独立播放窗口…\n"
-                "Wayland 环境下使用独立窗口播放"
-            )
-        else:
-            self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
-            self.player.wid = int(self.video_widget.winId())
+        # 始终嵌入 UI 内播放：run_app 已在 Wayland 会话下强制 Qt 走
+        # Xwayland(xcb)，winId() 是真实 X11 窗口 ID，MPV --wid 可直接嵌入。
+        self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
+        self.player.wid = int(self.video_widget.winId())
 
         if self.player.start(resource.url, start_time=start_time, use_ytdl=True):
             self._progress_timer.start(1000)
@@ -185,6 +175,16 @@ class PlayerPage(QWidget):
         nxt = next((s for s in speeds if s > self.player.speed + 0.01), speeds[0])
         self.player.set_speed(nxt)
         self.speed_btn.setText(f"{nxt:g}x")
+
+    def _toggle_fullscreen(self) -> None:
+        # 嵌入模式下 mpv 自身 fullscreen 无效，用 Qt 主窗口全屏代替。
+        win = self.window()
+        if win.isFullScreen():
+            win.showNormal()
+            self.fullscreen_btn.setText("全屏")
+        else:
+            win.showFullScreen()
+            self.fullscreen_btn.setText("退出全屏")
 
     def _on_seek(self, value: int) -> None:
         if self.player.is_running and self.player.duration > 0:

@@ -64,8 +64,13 @@ class SearchPage(QWidget):
         if query:
             self._on_search_clicked()
 
-    def on_results(self, results: list[SearchResult]) -> None:
-        self.status.setText(f"找到 {len(results)} 条结果（双击查看影视详情）")
+    def on_results(self, results: list[SearchResult], examined: int | None = None) -> None:
+        if results:
+            extra = f"（已探测 {examined} 条视频候选）" if examined is not None else ""
+            self.status.setText(f"找到 {len(results)} 个可播放源{extra}，双击查看影视详情")
+        else:
+            extra = f"已探测 {examined} 条视频候选，" if examined is not None else ""
+            self.status.setText(f"{extra}未找到可播放源。可换个剧名或稍后重试。")
         self._results_data = []
         for r in results:
             badge = {

@@ -99,3 +99,35 @@ def episode_from_url(url: str) -> int | None:
         return None
     n = int(m.group(1))
     return n if n > 0 else None
+
+
+# 搜索修饰词：用户常在剧名后追加这些词，它们不是剧名的一部分。
+_SEARCH_MODIFIERS = re.compile(
+    r"在线观看|免费观看|免费在线|在线播放|高清|超清|蓝光|中字|完整版|未删减|"
+    r"电视剧|电影|动漫|动画|美剧|韩剧|日剧|国产剧|连续剧|剧集|"
+    r"在线|观看|播放|下载|云播|视频|百度|网盘|资源|免费|大全|全集|全剧",
+    re.I,
+)
+# 季/集数量短语：第X季、全N集、共N集、N集、Season N。
+_EP_SEASON_STRIP = re.compile(
+    r"第\s*[一二三四五六七八九十百\d]+\s*季"
+    r"|[全共]\s*\d{1,3}\s*集"
+    r"|\d{1,3}\s*集"
+    r"|Season\s*\d+",
+    re.I,
+)
+_TRIM_PUNCT = re.compile(r"[\s_/|·•\-—:：,，.。!！?？()（）\[\]【】《》\"'“”]+")
+
+
+def core_title(query: str) -> str:
+    """从搜索查询中提取核心剧名，剥离「全集/22集/在线观看」等修饰词。
+
+    例：「不死法医 全集 22集 在线观看」→「不死法医」。
+    相关性匹配若用整条查询，会因修饰词导致所有结果都被判为不相关。
+    剥离后为空则退回原始查询，避免误删整个剧名。
+    """
+    text = query or ""
+    text = _EP_SEASON_STRIP.sub(" ", text)
+    text = _SEARCH_MODIFIERS.sub(" ", text)
+    text = _TRIM_PUNCT.sub(" ", text).strip()
+    return text or (query or "").strip()

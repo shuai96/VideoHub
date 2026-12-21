@@ -32,12 +32,19 @@ class DDGRUnavailableError(RuntimeError):
     pass
 
 
+def normalize_url(url: str) -> str:
+    """归一化镜像页：央视 big5 gate 页转回主站真实视频页。"""
+    m = re.match(r"https?://big5\.cctv\.com/gate/big5/(.+)", url)
+    return f"https://{m.group(1)}" if m else url
+
+
 def detect_platform(host: str) -> Platform:
     mapping = {
         "bilibili.com": Platform.BILIBILI, "b23.tv": Platform.BILIBILI,
         "youtube.com": Platform.YOUTUBE, "youtu.be": Platform.YOUTUBE,
         "v.qq.com": Platform.TENCENT, "iqiyi.com": Platform.IQIYI,
         "youku.com": Platform.YOUKU, "mgtv.com": Platform.MGTV,
+        "cctv.com": Platform.CCTV,
         "sogou.com": Platform.SOGOU, "baidu.com": Platform.BAIDU,
     }
     for domain, platform in mapping.items():
@@ -60,8 +67,12 @@ def classify_result(title: str, url: str, snippet: str = "") -> tuple[ResultCate
 
     video_platform = platform in (
         Platform.BILIBILI, Platform.TENCENT, Platform.IQIYI,
-        Platform.YOUTUBE, Platform.YOUKU, Platform.MGTV,
+        Platform.YOUTUBE, Platform.YOUKU, Platform.MGTV, Platform.CCTV,
     )
+    # 央视网分集视频页（/VIDAxxx.shtml）是真实免费视频，yt-dlp 有 CCTV 提取器；
+    # 不能按资讯排除。big5 镜像 gate 页归一化到主站路径。
+    if platform == Platform.CCTV and re.search(r"/VIDA\w+\.shtml", url):
+        return ResultCategory.RESOURCE, platform
     if video_platform and _COLLECTION_RE.search(text):
         return ResultCategory.COLLECTION, platform
     if video_platform:
@@ -112,6 +123,7 @@ class DDGRProvider:
             url, title = item.get("url", ""), item.get("title", "")
             if not url or not title:
                 continue
+            url = normalize_url(url)
             snippet = item.get("abstract", "")
             category, platform = classify_result(title, url, snippet)
             results.append(SearchResult(

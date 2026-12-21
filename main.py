@@ -27,34 +27,30 @@ def cmd_search(args: argparse.Namespace) -> None:
 
     repo.add_search(args.query)
     service = SearchService(force_fallback=args.fallback)
-    results = service.search(args.query)
+    outcome = service.search_playable(
+        args.query, progress_cb=lambda msg: print(f"  … {msg}"))
+    results = outcome.playable
 
-    print(f"\n=== 搜索结果：{len(results)} 条 ===")
+    print(f"\n=== 可播放搜索结果：{len(results)} 条"
+          f"（探测 {outcome.examined} 条视频候选 / {outcome.pages} 页，资讯不计）===")
     for i, r in enumerate(results, 1):
         print(f"{i:2}. [{r.category.value:10}] [{r.platform.label}] {r.title[:50]}")
 
     svc = EpisodeService(args.query, aliases=args.alias)
-    works_meta = [r for r in results if r.category == ResultCategory.WORK]
+    works_meta = [r for r in outcome.context if r.category == ResultCategory.WORK]
     expected = svc.infer_expected_episodes(works_meta)
     meta = svc.infer_metadata(works_meta)
     print(f"\n=== 作品识别：{args.query} ===")
     print(f"  年份: {meta.get('year', '未知')} | 地区: {meta.get('region', '未知')} | 预期集数: {expected or '未知'}")
 
-    parsed: list[ParsedResource] = []
+    parsed: list[ParsedResource] = outcome.parsed
     if args.parse:
-        targets = [
-            r for r in results
-            if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
-            and svc.is_relevant(f"{r.title} {r.snippet}")
-        ]
-        print(f"\n=== yt-dlp 解析 {len(targets)} 个候选页面（合集自动展开）===")
-        from core.parser.resource_parser import parse_resources
-        parsed = parse_resources([r.url for r in targets])
+        print(f"\n=== 验证阶段解析明细（共 {len(parsed)} 条资源）===")
         for r in parsed:
             status = "可播放" if r.playable else ("失败" if r.error else "无直链")
             print(f"  [{status}] E{r.episode} {r.title[:40]} ({r.duration}s)")
 
-    work = svc.build_work(results, parsed)
+    work = svc.build_work(outcome.context, parsed)
     report = svc.completeness(work)
     print(f"\n=== 剧集清单（共 {len(work.sorted_episodes())} 集）===")
     for ep in work.sorted_episodes():

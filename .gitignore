@@ -22,3 +22,6 @@ data/
 
 # 工具元数据
 .workbuddy/
+
+# 内置系统库副本（libxcb-cursor0 解包，勿入库）
+.deps/

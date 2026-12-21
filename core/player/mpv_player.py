@@ -73,6 +73,9 @@ class MpvPlayer:
             cmd += ["--vo=null", "--ao=null"]
         if self.wid:
             cmd.append(f"--wid={self.wid}")
+            # 嵌入必须走 X11。vo=x11 不依赖 GPU/EGL，在 Xwayland 下最稳；
+            # 软件输出不支持 vaapi 硬解，显式关闭避免初始化失败。
+            cmd += ["--vo=x11", "--hwdec=no"]
         if start_time > 0:
             cmd.append(f"--start={start_time}")
         cmd.append(self._input_url(url, use_ytdl))

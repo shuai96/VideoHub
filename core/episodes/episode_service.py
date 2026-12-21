@@ -14,14 +14,16 @@ from collections import defaultdict
 from core.models import (
     CompletenessReport, Episode, ParsedResource, ResultCategory, SearchResult, Work,
 )
-from core.parser.episode_extractor import extract
+from core.parser.episode_extractor import core_title, extract
 
 logger = logging.getLogger(__name__)
 
 
 class EpisodeService:
     def __init__(self, title: str, aliases: list[str] | None = None) -> None:
-        self.title = title
+        # 用核心剧名（剥离「全集/22集/在线观看」等搜索修饰词）做匹配与显示，
+        # 否则整条查询作为剧名会让所有搜索结果都被判为不相关。
+        self.title = core_title(title)
         self.aliases = aliases or []
 
     def is_relevant(self, text: str) -> bool:

@@ -27,9 +27,14 @@ class Settings(BaseSettings):
     search_timeout: int = Field(default=30, ge=5)
     search_max_results: int = Field(default=20, ge=1, le=100)
     fallback_search_enabled: bool = Field(default=True)
+    # 可播放验证循环：最多探测的视频候选条数（资讯/作品不计数）
+    search_max_candidates: int = Field(default=300, ge=1, le=1000)
 
-    # 解析
-    ytdlp_path: str = Field(default="yt-dlp")
+    # 解析：优先 venv 内的 yt-dlp（通常比系统版新，提取器修复更全）
+    ytdlp_path: str = Field(default_factory=lambda: (
+        str(PROJECT_ROOT / ".venv" / "bin" / "yt-dlp")
+        if (PROJECT_ROOT / ".venv" / "bin" / "yt-dlp").exists() else "yt-dlp"
+    ))
     parse_timeout: int = Field(default=60, ge=10)
     max_parse_workers: int = Field(default=4, ge=1, le=16)
 
