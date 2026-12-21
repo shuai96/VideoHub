@@ -191,6 +191,11 @@ class MainWindow(QMainWindow):
         self.top_input.setFixedWidth(560)
         self.top_input.returnPressed.connect(self._on_top_search)
         top_layout.addWidget(self.top_input)
+        self.cancel_search_button = QPushButton("取消搜索")
+        self.cancel_search_button.setObjectName("control_button")
+        self.cancel_search_button.setEnabled(False)
+        self.cancel_search_button.clicked.connect(self._cancel_search)
+        top_layout.addWidget(self.cancel_search_button)
         top_layout.addStretch(1)
         right_layout.addWidget(topbar)
 
@@ -303,7 +308,17 @@ class MainWindow(QMainWindow):
         task.signals.failed.connect(self._on_search_failed)
         task.signals.progress.connect(self._on_search_progress)
         self._active_search_task = task
+        self.cancel_search_button.setEnabled(True)
         self._search_pool.start(task)
+
+    def _cancel_search(self) -> None:
+        if self._active_search_task is None:
+            return
+        self._active_search_task.cancel()
+        self._search_generation += 1
+        self._active_search_task = None
+        self.cancel_search_button.setEnabled(False)
+        self.search_page.status.setText("已请求取消搜索；正在结束当前网络请求…")
 
     def _on_search_progress(self, generation: int, message: str) -> None:
         if generation == self._search_generation:
@@ -315,6 +330,7 @@ class MainWindow(QMainWindow):
         logger.info("UI 搜索完成：%d 个可播放源（探测 %d 条候选）",
                     len(outcome.playable), outcome.examined)
         self._active_search_task = None
+        self.cancel_search_button.setEnabled(False)
         self._last_outcome = outcome
         self.search_page.on_results(outcome.playable, examined=outcome.examined)
 
@@ -322,6 +338,7 @@ class MainWindow(QMainWindow):
         if generation != self._search_generation:
             return
         self._active_search_task = None
+        self.cancel_search_button.setEnabled(False)
         self.search_page.on_error(message)
 
     def _on_open_detail(self, selected: SearchResult) -> None:
