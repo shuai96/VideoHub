@@ -4,9 +4,10 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import Qt, QTimer, Slot
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
-    QSlider, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
 from core.models import Episode, Work
@@ -70,10 +71,12 @@ class PlayerPage(QWidget):
         self._current_url: str | None = None
         self._fullscreen_window: _FullscreenVideoWindow | None = None
         self._fullscreen = False
+        self._auto_advanced_current = False
         self._progress_timer = QTimer(self)
         self._progress_timer.timeout.connect(self._update_progress)
         self.state.work_changed.connect(self.set_work)
         self._build_ui()
+        self._install_shortcuts()
         self._show_empty()
 
     def _build_ui(self) -> None:
@@ -106,23 +109,50 @@ class PlayerPage(QWidget):
         self.next_btn = QPushButton("下一集 ⏭")
         self.speed_btn = QPushButton("1.0x")
         self.fullscreen_btn = QPushButton("全屏")
+        self.stop_btn = QPushButton("停止")
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("card_subtitle")
-        for b in (self.prev_btn, self.play_pause_btn, self.next_btn, self.speed_btn, self.fullscreen_btn):
+        for b in (self.prev_btn, self.play_pause_btn, self.next_btn, self.speed_btn, self.fullscreen_btn, self.stop_btn):
             b.setObjectName("control_button")
         self.prev_btn.clicked.connect(self.play_prev)
         self.play_pause_btn.clicked.connect(self.toggle_pause)
         self.next_btn.clicked.connect(self.play_next)
         self.speed_btn.clicked.connect(self._cycle_speed)
         self.fullscreen_btn.clicked.connect(self._toggle_fullscreen)
+        self.stop_btn.clicked.connect(self.stop_playback)
         controls.addWidget(self.prev_btn)
         controls.addWidget(self.play_pause_btn)
         controls.addWidget(self.next_btn)
         controls.addWidget(self.speed_btn)
         controls.addWidget(self.fullscreen_btn)
+        controls.addWidget(self.stop_btn)
         controls.addStretch(1)
         controls.addWidget(self.time_label)
         left.addLayout(controls)
+
+        extra = QHBoxLayout()
+        extra.addWidget(QLabel("音量"))
+        self.volume_slider = QSlider(Qt.Horizontal)
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(80)
+        self.volume_slider.setMaximumWidth(130)
+        self.volume_slider.valueChanged.connect(self._on_volume_changed)
+        extra.addWidget(self.volume_slider)
+        extra.addWidget(QLabel("音轨"))
+        self.audio_track_combo = QComboBox()
+        self.audio_track_combo.setMinimumWidth(120)
+        self.audio_track_combo.currentIndexChanged.connect(self._on_audio_track_changed)
+        extra.addWidget(self.audio_track_combo)
+        extra.addWidget(QLabel("字幕"))
+        self.subtitle_track_combo = QComboBox()
+        self.subtitle_track_combo.setMinimumWidth(140)
+        self.subtitle_track_combo.currentIndexChanged.connect(self._on_subtitle_track_changed)
+        extra.addWidget(self.subtitle_track_combo)
+        self.auto_next_check = QCheckBox("自动连播")
+        self.auto_next_check.setChecked(True)
+        extra.addWidget(self.auto_next_check)
+        extra.addStretch(1)
+        left.addLayout(extra)
 
         self.seek_slider = QSlider(Qt.Horizontal)
         self.seek_slider.setRange(0, 1000)
@@ -173,6 +203,7 @@ class PlayerPage(QWidget):
         if self._fullscreen:
             self._exit_fullscreen(restart=False)
         self._current = (season, number)
+        self._auto_advanced_current = False
         self._current_url = resource.url
         self.video_placeholder.hide()
         from database import repository as repo
@@ -186,6 +217,10 @@ class PlayerPage(QWidget):
             self._progress_timer.start(1000)
             self.play_pause_btn.setText("⏸ 暂停")
             self.speed_btn.setText(f"{self.player.speed:g}x")
+            self.volume_slider.blockSignals(True)
+            self.volume_slider.setValue(self.player.volume)
+            self.volume_slider.blockSignals(False)
+            QTimer.singleShot(700, self._refresh_tracks)
             self.title_label.setText(f"正在播放 · {self._work.title} 第{number:02d}集")
             self._highlight(season, number)
         else:
@@ -297,6 +332,76 @@ class PlayerPage(QWidget):
         if restart and self._current_url:
             self._restart_for_surface(pos, paused, speed)
 
+    def _install_shortcuts(self) -> None:
+        shortcuts = [
+            ("Space", self.toggle_pause),
+            ("Right", lambda: self._seek_relative(10)),
+            ("Left", lambda: self._seek_relative(-10)),
+            ("Up", lambda: self._change_volume(5)),
+            ("Down", lambda: self._change_volume(-5)),
+            ("F", self._toggle_fullscreen),
+            ("Escape", self._exit_fullscreen),
+        ]
+        self._shortcuts = []
+        for sequence, callback in shortcuts:
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(callback)
+            self._shortcuts.append(shortcut)
+
+    def _seek_relative(self, seconds: int) -> None:
+        if self.player.is_running:
+            self.player.seek(seconds, absolute=False)
+
+    def _change_volume(self, delta: int) -> None:
+        self.volume_slider.setValue(max(0, min(100, self.volume_slider.value() + delta)))
+
+    def _on_volume_changed(self, value: int) -> None:
+        if self.player.is_running:
+            self.player.set_volume(value)
+
+    def _refresh_tracks(self) -> None:
+        if not self.player.is_running:
+            return
+        tracks = self.player.get_tracks()
+        self.audio_track_combo.blockSignals(True)
+        self.subtitle_track_combo.blockSignals(True)
+        self.audio_track_combo.clear()
+        self.subtitle_track_combo.clear()
+        self.subtitle_track_combo.addItem("关闭字幕", "no")
+        for track in tracks:
+            if not isinstance(track, dict):
+                continue
+            kind = track.get("type")
+            track_id = track.get("id")
+            if track_id is None or kind not in ("audio", "sub"):
+                continue
+            label = track.get("title") or track.get("lang") or f"轨道 {track_id}"
+            if track.get("codec"):
+                label = f"{label} · {track['codec']}"
+            if kind == "audio":
+                self.audio_track_combo.addItem(label, track_id)
+                if track.get("selected"):
+                    self.audio_track_combo.setCurrentIndex(self.audio_track_combo.count() - 1)
+            else:
+                self.subtitle_track_combo.addItem(label, track_id)
+                if track.get("selected"):
+                    self.subtitle_track_combo.setCurrentIndex(self.subtitle_track_combo.count() - 1)
+        self.audio_track_combo.blockSignals(False)
+        self.subtitle_track_combo.blockSignals(False)
+        self.audio_track_combo.setEnabled(self.audio_track_combo.count() > 0)
+        self.subtitle_track_combo.setEnabled(self.subtitle_track_combo.count() > 1)
+
+    def _on_audio_track_changed(self, index: int) -> None:
+        if index >= 0 and self.player.is_running:
+            track_id = self.audio_track_combo.itemData(index)
+            if track_id is not None:
+                self.player.select_track("aid", track_id)
+
+    def _on_subtitle_track_changed(self, index: int) -> None:
+        if index >= 0 and self.player.is_running:
+            self.player.select_track("sid", self.subtitle_track_combo.itemData(index))
+
     def _on_seek(self, value: int) -> None:
         if self.player.is_running and self.player.duration > 0:
             self.player.seek(self.player.duration * value / 1000)
@@ -329,6 +434,11 @@ class PlayerPage(QWidget):
         if dur > 0:
             self.seek_slider.setValue(int(pos / dur * 1000))
             self.time_label.setText(f"{_fmt(pos)} / {_fmt(dur)}")
+            if (self.auto_next_check.isChecked() and not self._auto_advanced_current
+                    and pos >= dur - 1.5):
+                self._auto_advanced_current = True
+                self.play_next()
+                return
         self._save_progress(pos, dur)
 
     def _show_empty(self) -> None:
