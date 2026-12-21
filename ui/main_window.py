@@ -320,6 +320,11 @@ class MainWindow(QMainWindow):
         if generation != self._detail_generation:
             return
         self._current_work = work
+        try:
+            from database import repository as repo
+            repo.save_work(work)
+        except Exception:
+            logger.exception("保存影视作品与剧集失败")
         self.state.set_work(work)
         if not work.episodes:
             self.detail_page.completeness_label.setText(
