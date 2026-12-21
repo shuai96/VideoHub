@@ -1,8 +1,6 @@
 """全网搜索页：搜索框 + 结果列表（信号驱动，无 QThread）。"""
 from __future__ import annotations
 
-import re
-
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -68,7 +66,7 @@ class SearchPage(QWidget):
 
     def on_results(self, results: list[SearchResult]) -> None:
         self.status.setText(f"找到 {len(results)} 条结果（双击查看影视详情）")
-        self._item_titles = []
+        self._results_data = []
         for r in results:
             badge = {
                 ResultCategory.WORK: "作品", ResultCategory.COLLECTION: "合集",
@@ -87,9 +85,3 @@ class SearchPage(QWidget):
         if 0 <= row < len(self._results_data):
             self.open_detail_requested.emit(self._results_data[row])
 
-
-def _clean_title(title: str) -> str:
-    name = re.split(r"[_—\-|]", title)[0].strip()
-    name = re.sub(r"[（(].*?[)）]", "", name).strip()
-    name = re.sub(r"第?\d+集.*$", "", name).strip()
-    return name or title[:10]
