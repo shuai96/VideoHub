@@ -83,18 +83,27 @@ class MpvPlayer:
         self.proc = spawn(cmd, label="mpv")
         if self.proc is None:
             logger.error("mpv 启动失败：%s", self.mpv_path)
+            self.socket_path = None
             return False
         for _ in range(50):
+            if self.proc.poll() is not None:
+                logger.error("mpv 在 IPC 就绪前退出，返回码：%s", self.proc.returncode)
+                self.stop()
+                return False
             if os.path.exists(self.socket_path):
                 try:
-                    self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    self._sock.connect(self.socket_path)
+                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    sock.connect(self.socket_path)
+                    self._sock = sock
                     logger.info("mpv IPC 已连接：%s", self.socket_path)
                     return True
                 except OSError:
-                    pass
+                    if self._sock:
+                        self._sock.close()
+                        self._sock = None
             time.sleep(0.1)
         logger.error("mpv IPC 连接超时：%s", self.socket_path)
+        self.stop()
         return False
 
     def stop(self) -> None:
@@ -110,6 +119,10 @@ class MpvPlayer:
                 self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                try:
+                    self.proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    logger.error("MPV 进程强制终止后仍未退出")
         self.proc = None
         if self.socket_path and os.path.exists(self.socket_path):
             try:
