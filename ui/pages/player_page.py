@@ -114,9 +114,9 @@ class PlayerPage(QWidget):
         if not ep or not ep.is_playable:
             logger.warning("第%d集无可播放资源", number)
             return
-        resource = next((r for r in ep.resources if r.playable and r.best_url), None)
+        resource = next((r for r in ep.resources if r.playable), None)
         if not resource:
-            logger.warning("第%d集资源无直链", number)
+            logger.warning("第%d集没有可交给 MPV 解析的资源", number)
             return
 
         self._current = (season, number)
@@ -142,7 +142,7 @@ class PlayerPage(QWidget):
             self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
             self.player.wid = int(self.video_widget.winId())
 
-        if self.player.start(resource.best_url, start_time=start_time):
+        if self.player.start(resource.url, start_time=start_time, use_ytdl=True):
             self._progress_timer.start(1000)
             self.play_pause_btn.setText("⏸ 暂停")
             self.title_label.setText(f"正在播放 · {self._work.title} 第{number:02d}集")
