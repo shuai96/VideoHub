@@ -46,7 +46,9 @@ class PlayerPage(QWidget):
         self.video_widget = QWidget()
         self.video_widget.setObjectName("video_widget")
         self.video_widget.setMinimumSize(640, 360)
-        self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
+        # Delay native-window creation until playback starts. Creating an
+        # # embedded MPV surface while this stacked page is hidden can steal
+        # mouse input from other pages on some Linux window systems.
         self.video_placeholder = QLabel("选择一集开始播放\n\n（MPV 内核 · 倍速 / 全屏 / 进度记忆）")
         self.video_placeholder.setObjectName("video_placeholder")
         self.video_placeholder.setAlignment(Qt.AlignCenter)
@@ -123,6 +125,9 @@ class PlayerPage(QWidget):
         episode_id = repo.get_episode_id(season, number)
         start_time = repo.load_progress(episode_id) if episode_id else 0.0
 
+        # MPV needs a native window ID; create the native surface only now,
+        # when the player page is actually used.
+        self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
         wid = int(self.video_widget.winId())
         self.player.wid = wid
         if self.player.start(resource.best_url, start_time=start_time):
