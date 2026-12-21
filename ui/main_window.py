@@ -64,6 +64,36 @@ class _SearchTask(QRunnable):
             self.signals.failed.emit(self.generation, str(exc))
 
 
+class _DetailTask(QRunnable):
+    """从真实搜索结果解析剧集，不构造虚拟资源。"""
+
+    def __init__(self, title: str, results: list[SearchResult], generation: int) -> None:
+        super().__init__()
+        self.title = title
+        self.results = results
+        self.generation = generation
+        self.signals = _SearchSignals()
+
+    def run(self) -> None:
+        try:
+            from core.episodes.episode_service import EpisodeService
+            from core.models import ResultCategory
+            from core.parser.ytdlp_parser import YTDLPParser
+
+            service = EpisodeService(self.title)
+            targets = [
+                r for r in self.results
+                if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
+                and service.is_relevant(f"{r.title} {r.snippet}")
+            ]
+            parsed = YTDLPParser().parse_many([r.url for r in targets])
+            work = service.build_work(self.results, parsed)
+            self.signals.finished.emit(self.generation, work)
+        except Exception as exc:
+            logger.exception("影视详情解析失败")
+            self.signals.failed.emit(self.generation, str(exc))
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -75,6 +105,7 @@ class MainWindow(QMainWindow):
         self._search_timer: QTimer | None = None
         self._pending_query = ""
         self._search_generation = 0
+        self._detail_generation = 0
         self._search_pool = QThreadPool(self)
         self._search_pool.setMaxThreadCount(2)
         self._build_ui()
@@ -232,14 +263,37 @@ class MainWindow(QMainWindow):
             return
         self.search_page.on_error(message)
 
-    def _on_open_detail(self, title: str) -> None:
-        """选中影视：先尝试真实搜索结果，构造 Work。"""
-        from core.demo_data import build_work_for_title
+    def _on_open_detail(self, selected: SearchResult) -> None:
+        """只使用当前搜索返回的真实页面构建影视详情。"""
+        if not isinstance(selected, SearchResult):
+            logger.warning("无效的搜索结果，无法打开详情")
+            return
+        title = self.search_page.input.text().strip() or selected.title
+        self.navigate("detail")
+        self.detail_page.title_label.setText(title)
+        self.detail_page.original_label.setText("正在解析真实搜索结果…")
+        self.detail_page.completeness_label.setText("正在识别剧集与可播放资源，请稍候。")
+        self._detail_generation += 1
+        task = _DetailTask(title, list(self.search_page._results_data), self._detail_generation)
+        task.signals.finished.connect(self._on_detail_finished)
+        task.signals.failed.connect(self._on_detail_failed)
+        self._search_pool.start(task)
 
-        work = build_work_for_title(title)
+    def _on_detail_finished(self, generation: int, work: Work) -> None:
+        if generation != self._detail_generation:
+            return
         self._current_work = work
         self.state.set_work(work)
-        self.navigate("detail")
+        if not work.episodes:
+            self.detail_page.completeness_label.setText(
+                "未从真实搜索结果中识别到剧集。请尝试搜索具体剧名或单集。"
+            )
+
+    def _on_detail_failed(self, generation: int, message: str) -> None:
+        if generation != self._detail_generation:
+            return
+        self.detail_page.original_label.setText("真实资源解析失败")
+        self.detail_page.completeness_label.setText(message)
 
     def _on_play_requested(self, season: int, number: int) -> None:
         self.navigate("player")
