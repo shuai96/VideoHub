@@ -159,6 +159,9 @@ class PlayerPage(QWidget):
         self.video_layout = QVBoxLayout(self.video_widget)
         self.video_layout.setContentsMargins(0, 0, 0, 0)
         self.video_layout.addWidget(self.video_placeholder)
+        # 保存视频控件原本所属的外层布局。退出全屏时必须恢复到这里，
+        # 不能把 video_widget 加入它自己的 video_layout。
+        self._video_host_layout = left
         left.addWidget(self.video_widget, stretch=1)
 
         controls = QHBoxLayout()
@@ -368,6 +371,7 @@ class PlayerPage(QWidget):
         pos, paused, speed = self._capture_playback_state()
         self.player.stop()
         self._fullscreen_window = _FullscreenVideoWindow(self)
+        self._video_host_layout.removeWidget(self.video_widget)
         self.video_widget.setMinimumSize(1, 1)
         self.video_widget.setParent(self._fullscreen_window)
         self._fullscreen_window.layout().insertWidget(0, self.video_widget, 1)
@@ -398,8 +402,10 @@ class PlayerPage(QWidget):
             shortcut.setEnabled(False)
             shortcut.deleteLater()
         self._fullscreen_shortcuts.clear()
+        if window:
+            window.layout().removeWidget(self.video_widget)
         self.video_widget.setParent(self)
-        self.video_layout.addWidget(self.video_widget)
+        self._video_host_layout.addWidget(self.video_widget, stretch=1)
         self.video_widget.setMinimumSize(640, 360)
         self.video_widget.show()
         self._fullscreen = False
