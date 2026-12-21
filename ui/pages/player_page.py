@@ -345,9 +345,8 @@ class PlayerPage(QWidget):
         return self.player.time_pos, self.player.paused, self.player.speed
 
     def _show_fullscreen_controls(self) -> None:
-        # 全屏模式下保留原有播放控制条；鼠标活动时由页面接收快捷键。
-        if self._fullscreen:
-            self.controls_widget.show()
+        # 控制条使用播放器页面原有控件，不创建独立窗口。
+        return
 
     def _toggle_fullscreen(self) -> None:
         if self._fullscreen:
