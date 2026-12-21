@@ -68,6 +68,6 @@ class HomePage(QWidget):
         try:
             from database import repository as repo
             recent = repo.recent_searches(5)
-            return recent if recent else ["不死法医", "绝命毒师"]
+            return recent if recent else ["暂无搜索记录"]
         except Exception:
-            return ["不死法医", "绝命毒师"]
+            return ["暂无搜索记录"]
