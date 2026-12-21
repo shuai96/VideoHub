@@ -176,3 +176,38 @@ def list_watch_history(limit: int = 200) -> list[dict]:
         }
         for row in rows
     ]
+
+
+
+def load_work(work_title: str):
+    """从本地数据库恢复作品与剧集，供收藏/历史继续播放。"""
+    from core.models import Episode, ParsedResource, Platform, Work
+
+    with get_session() as s:
+        row = s.execute(select(WorkRecord).where(WorkRecord.title == work_title)).scalar_one_or_none()
+        if row is None:
+            return None
+        work = Work(
+            title=row.title, year=row.year, region=row.region,
+            expected_episodes=row.expected_episodes, synopsis=row.synopsis or "",
+        )
+        episodes = s.execute(
+            select(EpisodeRecord).where(EpisodeRecord.work_id == row.id)
+            .order_by(EpisodeRecord.season, EpisodeRecord.number)
+        ).scalars().all()
+        for ep_row in episodes:
+            ep = Episode(season=ep_row.season, number=ep_row.number, title=ep_row.title or "")
+            resources = s.execute(
+                select(ResourceRecord).where(ResourceRecord.episode_id == ep_row.id)
+            ).scalars().all()
+            for res in resources:
+                try:
+                    platform = Platform(res.platform)
+                except ValueError:
+                    platform = Platform.OTHER
+                ep.add_resource(ParsedResource(
+                    url=res.url, title=res.title or "", platform=platform,
+                    duration=int(res.duration or 0), playable=bool(res.playable),
+                ))
+            work.add_episode(ep)
+        return work
