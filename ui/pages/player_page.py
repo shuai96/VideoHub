@@ -38,6 +38,27 @@ class _FullscreenVideoWindow(QWidget):
         event.accept()
 
 
+class _VideoSurface(QWidget):
+    """可接收双击及全屏退出快捷键的视频承载控件。"""
+
+    def __init__(self, fullscreen_exit, parent=None) -> None:
+        super().__init__(parent)
+        self._fullscreen_exit = fullscreen_exit
+        self.fullscreen_active = False
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        self._fullscreen_exit()
+        event.accept()
+
+    def keyPressEvent(self, event) -> None:
+        if self.fullscreen_active and event.key() in (Qt.Key_Escape, Qt.Key_F11):
+            self._fullscreen_exit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class PlayerPage(QWidget):
     def __init__(self, state: AppState, parent=None) -> None:
         super().__init__(parent)
@@ -68,7 +89,7 @@ class PlayerPage(QWidget):
         body.setSpacing(16)
 
         left = QVBoxLayout()
-        self.video_widget = QWidget()
+        self.video_widget = _VideoSurface(self._exit_fullscreen)
         self.video_widget.setObjectName("video_widget")
         self.video_widget.setMinimumSize(640, 360)
         self.video_placeholder = QLabel("选择一集开始播放\n\n（MPV 内核 · 倍速 / 全屏 / 进度记忆）")
@@ -147,7 +168,7 @@ class PlayerPage(QWidget):
         if self._current and self.player.is_running:
             self._save_progress()
         if self._fullscreen:
-            self._exit_fullscreen()
+            self._exit_fullscreen(restart=False)
         self._current = (season, number)
         self._current_url = resource.url
         self.video_placeholder.hide()
@@ -245,14 +266,15 @@ class PlayerPage(QWidget):
         layout.addWidget(self.video_widget)
         self.video_widget.show()
         self._fullscreen = True
+        self.video_widget.fullscreen_active = True
         self.fullscreen_btn.setText("退出全屏")
         self._fullscreen_window.showFullScreen()
         self._fullscreen_window.activateWindow()
-        self._fullscreen_window.setFocus()
+        self.video_widget.setFocus()
         if self._current_url:
             self._restart_for_surface(pos, paused, speed)
 
-    def _exit_fullscreen(self) -> None:
+    def _exit_fullscreen(self, restart: bool = True) -> None:
         if not self._fullscreen:
             return
         pos, paused, speed = self._capture_playback_state()
@@ -264,11 +286,12 @@ class PlayerPage(QWidget):
         self.video_widget.setMinimumSize(640, 360)
         self.video_widget.show()
         self._fullscreen = False
+        self.video_widget.fullscreen_active = False
         self.fullscreen_btn.setText("全屏")
         if window:
             window.close()
             window.deleteLater()
-        if self._current_url:
+        if restart and self._current_url:
             self._restart_for_surface(pos, paused, speed)
 
     def _on_seek(self, value: int) -> None:
@@ -313,7 +336,7 @@ class PlayerPage(QWidget):
     def stop_playback(self) -> None:
         self._progress_timer.stop()
         if self._fullscreen:
-            self._exit_fullscreen()
+            self._exit_fullscreen(restart=False)
         self.player.stop()
 
 
