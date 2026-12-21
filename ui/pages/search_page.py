@@ -14,12 +14,12 @@ from core.models import ResultCategory, SearchResult
 
 class SearchPage(QWidget):
     search_requested = Signal(str)
-    open_detail_requested = Signal(str)
+    open_detail_requested = Signal(object)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("search_page")
-        self._item_titles: list[str] = []
+        self._results_data: list[SearchResult] = []
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -58,7 +58,7 @@ class SearchPage(QWidget):
             return
         self.status.setText(f"正在搜索：{query} ...")
         self.results.clear()
-        self._item_titles = []
+        self._results_data = []
         self.search_requested.emit(query)
 
     def set_query(self, query: str) -> None:
@@ -77,15 +77,15 @@ class SearchPage(QWidget):
             item = QListWidgetItem(f"[{badge}] [{r.platform.label}] {r.title}")
             item.setToolTip(f"{r.url}\n{r.snippet}")
             self.results.addItem(item)
-            self._item_titles.append(_clean_title(r.title))
+            self._results_data.append(r)
 
     def on_error(self, message: str) -> None:
         self.status.setText(f"搜索失败：{message}")
 
     def _on_item_double_clicked(self, item: QListWidgetItem) -> None:
         row = self.results.row(item)
-        if 0 <= row < len(self._item_titles):
-            self.open_detail_requested.emit(self._item_titles[row])
+        if 0 <= row < len(self._results_data):
+            self.open_detail_requested.emit(self._results_data[row])
 
 
 def _clean_title(title: str) -> str:
