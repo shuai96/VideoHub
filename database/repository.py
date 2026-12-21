@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import select
 
 from database.models import (
-    EpisodeRecord, ResourceRecord, SearchRecord, WatchProgress,
+    EpisodeRecord, FavoriteRecord, ResourceRecord, SearchRecord, WatchProgress,
     WorkRecord, get_session,
 )
 
@@ -112,3 +112,67 @@ def load_progress(episode_id: int) -> float:
             select(WatchProgress).where(WatchProgress.episode_id == episode_id)
         ).scalar_one_or_none()
         return wp.position if wp else 0.0
+
+
+
+def set_favorite(work_title: str, favorite: bool = True) -> bool:
+    """设置作品收藏状态；作品尚未入库时返回 False。"""
+    with get_session() as s:
+        work = s.execute(select(WorkRecord).where(WorkRecord.title == work_title)).scalar_one_or_none()
+        if work is None:
+            return False
+        row = s.execute(select(FavoriteRecord).where(FavoriteRecord.work_id == work.id)).scalar_one_or_none()
+        if favorite and row is None:
+            s.add(FavoriteRecord(work_id=work.id, created_at=_now()))
+        elif not favorite and row is not None:
+            s.delete(row)
+        s.commit()
+        return True
+
+
+def is_favorite(work_title: str) -> bool:
+    with get_session() as s:
+        return s.execute(
+            select(FavoriteRecord.id)
+            .join(WorkRecord, FavoriteRecord.work_id == WorkRecord.id)
+            .where(WorkRecord.title == work_title)
+        ).first() is not None
+
+
+def list_favorites(limit: int = 200) -> list[dict]:
+    with get_session() as s:
+        rows = s.execute(
+            select(WorkRecord.id, WorkRecord.title, WorkRecord.year, FavoriteRecord.created_at)
+            .join(FavoriteRecord, FavoriteRecord.work_id == WorkRecord.id)
+            .order_by(FavoriteRecord.created_at.desc())
+            .limit(max(1, min(limit, 1000)))
+        ).all()
+    return [
+        {"work_id": row.id, "title": row.title, "year": row.year, "created_at": row.created_at}
+        for row in rows
+    ]
+
+
+def list_watch_history(limit: int = 200) -> list[dict]:
+    """按最近进度更新时间返回观看历史。"""
+    with get_session() as s:
+        rows = s.execute(
+            select(
+                WorkRecord.id, WorkRecord.title, EpisodeRecord.season,
+                EpisodeRecord.number, EpisodeRecord.title.label("episode_title"),
+                WatchProgress.position, WatchProgress.duration, WatchProgress.updated_at,
+            )
+            .join(EpisodeRecord, EpisodeRecord.work_id == WorkRecord.id)
+            .join(WatchProgress, WatchProgress.episode_id == EpisodeRecord.id)
+            .order_by(WatchProgress.updated_at.desc())
+            .limit(max(1, min(limit, 1000)))
+        ).all()
+    return [
+        {
+            "work_id": row.id, "title": row.title, "season": row.season,
+            "number": row.number, "episode_title": row.episode_title,
+            "position": row.position, "duration": row.duration,
+            "updated_at": row.updated_at,
+        }
+        for row in rows
+    ]
