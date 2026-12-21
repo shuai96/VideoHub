@@ -110,9 +110,10 @@ class PlayerPage(QWidget):
         self.speed_btn = QPushButton("1.0x")
         self.fullscreen_btn = QPushButton("全屏")
         self.stop_btn = QPushButton("停止")
+        self.favorite_btn = QPushButton("☆ 收藏")
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("card_subtitle")
-        for b in (self.prev_btn, self.play_pause_btn, self.next_btn, self.speed_btn, self.fullscreen_btn, self.stop_btn):
+        for b in (self.prev_btn, self.play_pause_btn, self.next_btn, self.speed_btn, self.fullscreen_btn, self.stop_btn, self.favorite_btn):
             b.setObjectName("control_button")
         self.prev_btn.clicked.connect(self.play_prev)
         self.play_pause_btn.clicked.connect(self.toggle_pause)
@@ -120,12 +121,14 @@ class PlayerPage(QWidget):
         self.speed_btn.clicked.connect(self._cycle_speed)
         self.fullscreen_btn.clicked.connect(self._toggle_fullscreen)
         self.stop_btn.clicked.connect(self.stop_playback)
+        self.favorite_btn.clicked.connect(self._toggle_favorite)
         controls.addWidget(self.prev_btn)
         controls.addWidget(self.play_pause_btn)
         controls.addWidget(self.next_btn)
         controls.addWidget(self.speed_btn)
         controls.addWidget(self.fullscreen_btn)
         controls.addWidget(self.stop_btn)
+        controls.addWidget(self.favorite_btn)
         controls.addStretch(1)
         controls.addWidget(self.time_label)
         left.addLayout(controls)
@@ -179,6 +182,7 @@ class PlayerPage(QWidget):
             self._show_empty()
             return
         self.title_label.setText(f"播放 · {work.title}")
+        self._refresh_favorite_state()
         for ep in work.sorted_episodes():
             item = QListWidgetItem(f"S{ep.season}E{ep.number:02d}  {ep.title}")
             item.setData(Qt.UserRole, (ep.season, ep.number))
@@ -331,6 +335,27 @@ class PlayerPage(QWidget):
             window.deleteLater()
         if restart and self._current_url:
             self._restart_for_surface(pos, paused, speed)
+
+    def _refresh_favorite_state(self) -> None:
+        if not self._work:
+            self.favorite_btn.setText("☆ 收藏")
+            return
+        try:
+            from database import repository as repo
+            self.favorite_btn.setText("★ 已收藏" if repo.is_favorite(self._work.title) else "☆ 收藏")
+        except Exception:
+            logger.exception("读取收藏状态失败")
+
+    def _toggle_favorite(self) -> None:
+        if not self._work:
+            return
+        try:
+            from database import repository as repo
+            current = repo.is_favorite(self._work.title)
+            if repo.set_favorite(self._work.title, not current):
+                self._refresh_favorite_state()
+        except Exception:
+            logger.exception("更新收藏状态失败")
 
     def _install_shortcuts(self) -> None:
         shortcuts = [
