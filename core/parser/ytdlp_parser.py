@@ -1,4 +1,4 @@
-"""yt-dlp 封装：解析具体视频页 → ParsedResource。只有拿到直链才 playable。"""
+"""yt-dlp 封装：解析视频页面元数据与媒体格式。"""
 from __future__ import annotations
 
 import json
@@ -48,7 +48,7 @@ class YTDLPParser:
 
         if proc.returncode != 0:
             lines = (proc.stderr or "").strip().splitlines()
-            err = lines[-1][:200] if lines else f"返回码 {proc.returncode}"
+            err = "\n".join(lines[-4:])[:600] if lines else f"返回码 {proc.returncode}"
             return ParsedResource(url=url, platform=detect_platform(_host(url)), error=err)
 
         raw = proc.stdout.strip()
@@ -74,8 +74,11 @@ class YTDLPParser:
     def _to_resource(self, info: dict[str, Any], url: str, default_season: int | None) -> ParsedResource:
         title = info.get("title") or ""
         hint = extract(title, default_season)
-        formats = []
-        for f in info.get("formats") or []:
+        formats: list[MediaFormat] = []
+        format_items = info.get("formats") or []
+        if not format_items and isinstance(info.get("requested_formats"), list):
+            format_items = info["requested_formats"]
+        for f in format_items:
             if not isinstance(f, dict) or not f.get("url"):
                 continue
             formats.append(MediaFormat(
@@ -85,14 +88,21 @@ class YTDLPParser:
                 filesize=f.get("filesize") or f.get("filesize_approx"),
             ))
         if not formats and info.get("url"):
-            formats.append(MediaFormat(format_id="0", url=info["url"], ext=info.get("ext", "") or ""))
+            formats.append(MediaFormat(
+                format_id="0", url=info["url"], ext=info.get("ext", "") or "",
+                protocol=info.get("protocol", "") or "",
+            ))
 
-        playable = bool(formats) and info.get("_type") != "playlist"
+        is_playlist = info.get("_type") in ("playlist", "multi_video")
+        # playable 表示该页面可交给 MPV/yt-dlp 尝试，不再等同于“已拿到单条直链”。
+        page_url = info.get("webpage_url") or url
+        playable = not is_playlist and bool(formats or page_url)
         return ParsedResource(
-            url=url, title=title, platform=detect_platform(_host(info.get("webpage_url") or url)),
+            url=url, title=title, platform=detect_platform(_host(page_url)),
             duration=int(info.get("duration") or 0),
             description=(info.get("description") or "")[:500],
             thumbnail=info.get("thumbnail") or "", uploader=info.get("uploader") or "",
             season=hint.season, episode=hint.episode, formats=formats, playable=playable,
-            raw={"id": info.get("id"), "webpage_url": info.get("webpage_url")},
+            raw={"id": info.get("id"), "webpage_url": info.get("webpage_url"),
+                 "extractor": info.get("extractor"), "is_playlist": is_playlist},
         )
