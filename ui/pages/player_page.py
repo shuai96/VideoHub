@@ -196,7 +196,9 @@ class PlayerPage(QWidget):
         controls.addWidget(self.time_label)
         left.addLayout(controls)
 
-        extra = QHBoxLayout()
+        self.extra_controls_widget = QWidget()
+        extra = QHBoxLayout(self.extra_controls_widget)
+        extra.setContentsMargins(0, 0, 0, 0)
         extra.addWidget(self.stop_btn)
         extra.addWidget(self.favorite_btn)
         extra.addWidget(self.retry_btn)
@@ -221,7 +223,7 @@ class PlayerPage(QWidget):
         self.auto_next_check.setChecked(True)
         extra.addWidget(self.auto_next_check)
         extra.addStretch(1)
-        left.addLayout(extra)
+        left.addWidget(self.extra_controls_widget)
 
         self.seek_slider = QSlider(Qt.Horizontal)
         self.seek_slider.setRange(0, 1000)
@@ -229,12 +231,13 @@ class PlayerPage(QWidget):
         left.addWidget(self.seek_slider)
         body.addLayout(left, stretch=3)
 
-        right = QVBoxLayout()
+        self.episode_panel = QWidget()
+        right = QVBoxLayout(self.episode_panel)
         right.addWidget(QLabel("剧集列表"))
         self.episode_list = QListWidget()
         self.episode_list.itemDoubleClicked.connect(self._on_episode_double_clicked)
         right.addWidget(self.episode_list)
-        body.addLayout(right, stretch=1)
+        body.addWidget(self.episode_panel, stretch=1)
         root.addLayout(body)
 
     def set_work(self, work: Work | None) -> None:
@@ -341,23 +344,10 @@ class PlayerPage(QWidget):
             return 0.0, False, self.player.speed
         return self.player.time_pos, self.player.paused, self.player.speed
 
-    def _restart_for_surface(self, start_time: float, paused: bool, speed: float) -> None:
-        """MPV 的 --wid 在启动时绑定；视频窗口换父级后需重建嵌入会话。"""
-        if not self._current_url:
-            return
-        self.player.stop()
-        self.player.wid = int(self.video_widget.winId())
-        if not self.player.start(self._current_url, start_time=start_time, use_ytdl=True):
-            logger.error("切换全屏承载窗口后，MPV 重新嵌入失败")
-            return
-        self.player.set_speed(speed)
-        if paused:
-            self.player.pause()
-        self.play_pause_btn.setText("▶ 播放" if paused else "⏸ 暂停")
-
     def _show_fullscreen_controls(self) -> None:
-        if self._fullscreen_window:
-            self._fullscreen_window.show_controls()
+        # 全屏模式下保留原有播放控制条；鼠标活动时由页面接收快捷键。
+        if self._fullscreen:
+            self.controls_widget.show()
 
     def _toggle_fullscreen(self) -> None:
         if self._fullscreen:
@@ -366,56 +356,34 @@ class PlayerPage(QWidget):
             self._enter_fullscreen()
 
     def _enter_fullscreen(self) -> None:
-        if self._fullscreen:
+        if self._fullscreen or not self.player.is_running:
             return
-        pos, paused, speed = self._capture_playback_state()
-        self.player.stop()
-        self._fullscreen_window = _FullscreenVideoWindow(self)
-        self._video_host_layout.removeWidget(self.video_widget)
-        self.video_widget.setMinimumSize(1, 1)
-        self.video_widget.setParent(self._fullscreen_window)
-        self._fullscreen_window.layout().insertWidget(0, self.video_widget, 1)
-        self.video_widget.show()
+        host = self.window()
+        if not hasattr(host, "set_player_fullscreen"):
+            logger.error("主窗口不支持播放器全屏")
+            return
         self._fullscreen = True
-        self.video_widget.fullscreen_active = True
+        self.title_label.hide()
+        self.episode_panel.hide()
+        self.extra_controls_widget.hide()
         self.fullscreen_btn.setText("退出全屏")
-        self._fullscreen_window.showFullScreen()
-        self._fullscreen_window.activateWindow()
-        for sequence in ("Escape", "F11", "F"):
-            shortcut = QShortcut(QKeySequence(sequence), self._fullscreen_window)
-            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(self._exit_fullscreen)
-            self._fullscreen_shortcuts.append(shortcut)
+        self.video_widget.setMinimumSize(1, 1)
+        host.set_player_fullscreen(True)
         self.video_widget.setFocus()
-        self._fullscreen_window.show_controls()
-        if self._current_url:
-            self._restart_for_surface(pos, paused, speed)
 
     def _exit_fullscreen(self, restart: bool = True) -> None:
         if not self._fullscreen:
             return
-        pos, paused, speed = self._capture_playback_state()
-        self.player.stop()
-        window = self._fullscreen_window
-        self._fullscreen_window = None
-        for shortcut in self._fullscreen_shortcuts:
-            shortcut.setEnabled(False)
-            shortcut.deleteLater()
-        self._fullscreen_shortcuts.clear()
-        if window:
-            window.layout().removeWidget(self.video_widget)
-        self.video_widget.setParent(self)
-        self._video_host_layout.addWidget(self.video_widget, stretch=1)
-        self.video_widget.setMinimumSize(640, 360)
-        self.video_widget.show()
+        host = self.window()
         self._fullscreen = False
-        self.video_widget.fullscreen_active = False
+        self.title_label.show()
+        self.episode_panel.show()
+        self.extra_controls_widget.show()
         self.fullscreen_btn.setText("全屏")
-        if window:
-            window.close()
-            window.deleteLater()
-        if restart and self._current_url:
-            self._restart_for_surface(pos, paused, speed)
+        self.video_widget.setMinimumSize(640, 360)
+        if hasattr(host, "set_player_fullscreen"):
+            host.set_player_fullscreen(False)
+        self.video_widget.setFocus()
 
     def _refresh_favorite_state(self) -> None:
         if not self._work:
