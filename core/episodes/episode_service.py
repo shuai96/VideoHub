@@ -69,7 +69,11 @@ class EpisodeService:
 
         by_key: dict[tuple[int, int], list[ParsedResource]] = defaultdict(list)
         for res in parsed_resources:
-            if not self.is_relevant(res.title) or res.episode is None:
+            if res.episode is None:
+                continue
+            # 合集展开的资源来自已通过剧名筛选的目标页，标题可能不含剧名，
+            # 不再二次按标题过滤；普通资源仍过滤干扰项（如"夜行法医"）。
+            if not res.raw.get("from_playlist") and not self.is_relevant(res.title):
                 continue
             if res.season is None:
                 logger.debug("资源季号未识别，按第 1 季归并：%s", res.title[:60])

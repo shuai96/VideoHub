@@ -78,7 +78,7 @@ class _DetailTask(QRunnable):
         try:
             from core.episodes.episode_service import EpisodeService
             from core.models import ResultCategory
-            from core.parser.ytdlp_parser import YTDLPParser
+            from core.parser.resource_parser import parse_resources
 
             service = EpisodeService(self.title)
             targets = [
@@ -86,7 +86,7 @@ class _DetailTask(QRunnable):
                 if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
                 and service.is_relevant(f"{r.title} {r.snippet}")
             ]
-            parsed = YTDLPParser().parse_many([r.url for r in targets])
+            parsed = parse_resources([r.url for r in targets])
             work = service.build_work(self.results, parsed)
             self.signals.finished.emit(self.generation, work)
         except Exception as exc:

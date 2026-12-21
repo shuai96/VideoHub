@@ -40,16 +40,19 @@ class SearchService:
             except DDGRUnavailableError as exc:
                 logger.warning("ddgr 不可用，切换降级源：%s", exc)
 
-        results = self.filter_playable(self.deduplicate(raw_results))
-        if not results and settings.fallback_search_enabled:
+        # 保留全部维度（作品/资源/合集/资讯）：作品条目供元数据与预期集数识别，
+        # 视频页面供解析播放。是否降级只看「有没有视频页面候选」。
+        results = self.deduplicate(raw_results)
+        if not self.filter_playable(results) and settings.fallback_search_enabled:
             try:
                 fallback = self.bing.search(query)
                 logger.info("Bing 返回 %d 条候选结果", len(fallback))
-                results = self.filter_playable(self.deduplicate(fallback))
+                results = self.deduplicate(results + fallback)
             except Exception:
                 logger.exception("Bing 降级搜索失败")
 
-        logger.info("视频页面候选结果：%d 条", len(results))
+        video_count = len(self.filter_playable(results))
+        logger.info("搜索结果：%d 条（其中视频页面 %d 条）", len(results), video_count)
         return self.mixed_sort(results)
 
     def filter_playable(self, results: list[SearchResult]) -> list[SearchResult]:

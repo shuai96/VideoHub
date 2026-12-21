@@ -16,7 +16,6 @@ from pathlib import Path
 from app.bootstrap import LOG_LEVEL_CHOICES, bootstrap
 from core.episodes.episode_service import EpisodeService
 from core.models import ParsedResource, ResultCategory
-from core.parser.ytdlp_parser import YTDLPParser
 from core.search.search_service import SearchService
 
 logger = logging.getLogger(__name__)
@@ -48,8 +47,9 @@ def cmd_search(args: argparse.Namespace) -> None:
             if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
             and svc.is_relevant(f"{r.title} {r.snippet}")
         ]
-        print(f"\n=== yt-dlp 解析 {len(targets)} 个候选页面 ===")
-        parsed = YTDLPParser().parse_many([r.url for r in targets])
+        print(f"\n=== yt-dlp 解析 {len(targets)} 个候选页面（合集自动展开）===")
+        from core.parser.resource_parser import parse_resources
+        parsed = parse_resources([r.url for r in targets])
         for r in parsed:
             status = "可播放" if r.playable else ("失败" if r.error else "无直链")
             print(f"  [{status}] E{r.episode} {r.title[:40]} ({r.duration}s)")

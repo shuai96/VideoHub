@@ -21,6 +21,11 @@ _RE_EP = re.compile(r"\bE(?:P)?\s*(\d{1,3})\b", re.I)
 _RE_SPLIT = re.compile(r"\b(\d{1,3})\s*[-_]\s*\d{2,3}\b")
 _RE_TOTAL = re.compile(r"[全共]\s*(\d{1,3})\s*集")
 _RE_RANGE = re.compile(r"\d{1,3}\s*[-~]\s*(\d{1,3})\s*全集")
+# URL 查询参数中的分集序号：B站多 P 视频 ?p=N、通用 ?ep=N / ?episode=N。
+_RE_URL_PART = re.compile(
+    r"[?&](?:p|part|partindex|ep|episode|episode_number|index)=(\d{1,4})(?=&|$|#)",
+    re.I,
+)
 
 _CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
@@ -80,3 +85,17 @@ def _extract_total(text: str) -> int | None:
         return int(m.group(1))
     totals = [int(x) for x in _RE_TOTAL.findall(text)]
     return max(totals) if totals else None
+
+
+def episode_from_url(url: str) -> int | None:
+    """从 URL 查询参数提取分集序号（如 B站多 P 视频 ?p=N）。
+
+    这是页面真实携带的分 P 序号，不是猜测；无法确定返回 None。
+    """
+    if not url:
+        return None
+    m = _RE_URL_PART.search(url)
+    if not m:
+        return None
+    n = int(m.group(1))
+    return n if n > 0 else None
