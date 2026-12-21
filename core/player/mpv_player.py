@@ -47,9 +47,11 @@ class MpvPlayer:
         self.socket_path = str(Path(tempfile.gettempdir()) / f"videosearch_mpv_{os.getpid()}.sock")
         if os.path.exists(self.socket_path):
             os.unlink(self.socket_path)
+        log_path = str(Path(tempfile.gettempdir()) / f"videohub-mpv-{os.getpid()}.log")
         cmd = [
             self.mpv_path, f"--input-ipc-server={self.socket_path}",
-            "--force-window=yes", "--keep-open=yes", "--no-config",
+            "--force-window=yes", "--keep-open=yes", "--ytdl=yes",
+            f"--log-file={log_path}", "--msg-level=all=info",
             f"--volume={self._volume}", f"--speed={self._speed}", "--osd-level=1",
         ]
         if self.headless:
@@ -59,7 +61,8 @@ class MpvPlayer:
         if start_time > 0:
             cmd.append(f"--start={start_time}")
         cmd.append(self._input_url(url, use_ytdl))
-        logger.info("启动 mpv：%s", " ".join(cmd[:6]) + " ...")
+        logger.info("启动 mpv：%s", " ".join(cmd[:8]) + " ...")
+        logger.info("MPV 详细日志：%s", log_path)
         try:
             self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except FileNotFoundError:
