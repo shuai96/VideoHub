@@ -36,17 +36,23 @@ class BingProvider:
                f"&count={self.max_results}&first={max(1, first)}")
         logger.info("[bing] 请求：%s（超时 %ss）", url, self.timeout)
         started = time.monotonic()
-        try:
-            resp = httpx.get(
-                url, timeout=self.timeout, follow_redirects=True,
-                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"},
-            )
-            resp.raise_for_status()
-        except (httpx.HTTPError, ValueError) as exc:
-            # ValueError covers malformed proxy URLs such as socks://...;
-            # a search-provider failure must not crash the whole UI.
-            logger.warning("[bing] 请求失败（耗时 %.2fs）：%s", time.monotonic() - started, exc)
-            return []
+        resp = None
+        for attempt in range(2):
+            try:
+                resp = httpx.get(
+                    url, timeout=self.timeout, follow_redirects=True,
+                    headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"},
+                )
+                resp.raise_for_status()
+                break
+            except (httpx.HTTPError, ValueError) as exc:
+                # ValueError covers malformed proxy URLs such as socks://...;
+                # retry once for transient network failures, but not malformed proxy configuration.
+                logger.warning("[bing] 请求失败（耗时 %.2fs）：%s", time.monotonic() - started, exc)
+                if attempt == 0 and isinstance(exc, httpx.HTTPError):
+                    time.sleep(0.5)
+                    continue
+                return []
 
         logger.info("[bing] 响应：状态码=%d 耗时=%.2fs 正文=%d字符",
                     resp.status_code, time.monotonic() - started, len(resp.text))
