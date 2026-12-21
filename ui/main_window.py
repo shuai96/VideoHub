@@ -1,16 +1,13 @@
 """主窗口：左侧导航 + 顶部搜索 + 内容栈。
 
-设计要点：
-- 单实例保护：重复启动只激活已有窗口，绝不开第二个（QLocalServer）。
-- 搜索用 QTimer 延迟调度，不用 QThread，规避线程生命周期问题。
-- 导航按钮从 sender().objectName() 解析 key，避开 lambda 闭包。
+搜索任务在 QThreadPool 后台执行，避免 yt-dlp 网络解析阻塞 Qt 主线程。
 """
 from __future__ import annotations
 
 import logging
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit,
@@ -18,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.config import PROJECT_ROOT, settings
-from core.models import Work
+from core.models import SearchResult, Work
 from ui.app_state import AppState
 from ui.pages.detail_page import DetailPage
 from ui.pages.episode_page import EpisodePage
@@ -43,6 +40,30 @@ NAV_ITEMS = [
 ]
 
 
+class _SearchSignals(QObject):
+    finished = Signal(int, object)
+    failed = Signal(int, str)
+
+
+class _SearchTask(QRunnable):
+    """在线程池执行耗时搜索，结果通过 Qt signal 回到 UI 线程。"""
+
+    def __init__(self, query: str, generation: int) -> None:
+        super().__init__()
+        self.query = query
+        self.generation = generation
+        self.signals = _SearchSignals()
+
+    def run(self) -> None:
+        try:
+            from core.search.search_service import SearchService
+            results = SearchService().search(self.query)
+            self.signals.finished.emit(self.generation, results)
+        except Exception as exc:
+            logger.exception("搜索任务失败")
+            self.signals.failed.emit(self.generation, str(exc))
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -53,6 +74,9 @@ class MainWindow(QMainWindow):
         self._current_work: Work | None = None
         self._search_timer: QTimer | None = None
         self._pending_query = ""
+        self._search_generation = 0
+        self._search_pool = QThreadPool(self)
+        self._search_pool.setMaxThreadCount(2)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -62,7 +86,6 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # 左侧导航
         sidebar = QWidget()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(220)
@@ -95,7 +118,6 @@ class MainWindow(QMainWindow):
         nav_layout.addWidget(nav_container)
         root.addWidget(sidebar)
 
-        # 右侧
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
@@ -115,7 +137,6 @@ class MainWindow(QMainWindow):
         top_layout.addStretch(1)
         right_layout.addWidget(topbar)
 
-        # 内容栈
         self.stack = QStackedWidget()
         self.pages: dict[str, QWidget] = {}
 
@@ -194,13 +215,22 @@ class MainWindow(QMainWindow):
         query = self._pending_query
         if not query:
             return
-        from core.search.search_service import SearchService
-        try:
-            results = SearchService().search(query)
-            self.search_page.on_results(results)
-        except Exception as exc:
-            logger.exception("搜索失败")
-            self.search_page.on_error(str(exc))
+        self._search_generation += 1
+        generation = self._search_generation
+        task = _SearchTask(query, generation)
+        task.signals.finished.connect(self._on_search_finished)
+        task.signals.failed.connect(self._on_search_failed)
+        self._search_pool.start(task)
+
+    def _on_search_finished(self, generation: int, results: list[SearchResult]) -> None:
+        if generation != self._search_generation:
+            return
+        self.search_page.on_results(results)
+
+    def _on_search_failed(self, generation: int, message: str) -> None:
+        if generation != self._search_generation:
+            return
+        self.search_page.on_error(message)
 
     def _on_open_detail(self, title: str) -> None:
         """选中影视：先尝试真实搜索结果，构造 Work。"""
@@ -218,6 +248,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         try:
             self.player_page.stop_playback()
+            self._search_pool.waitForDone(3000)
         finally:
             super().closeEvent(event)
 
@@ -231,7 +262,6 @@ def run_app() -> None:
     bootstrap()
     app = QApplication(sys.argv)
 
-    # 单实例：重复启动只激活已有窗口
     probe = QLocalSocket()
     probe.connectToServer(_INSTANCE_KEY)
     if probe.waitForConnected(300):
