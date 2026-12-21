@@ -92,7 +92,7 @@ class PlayerPage(QWidget):
         body.setSpacing(16)
 
         left = QVBoxLayout()
-        self.video_widget = _VideoSurface(self._exit_fullscreen)
+        self.video_widget = _VideoSurface(self._toggle_fullscreen)
         self.video_widget.setObjectName("video_widget")
         self.video_widget.setMinimumSize(640, 360)
         self.video_placeholder = QLabel("选择一集开始播放\n\n（MPV 内核 · 倍速 / 全屏 / 进度记忆）")
