@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from threading import Event
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 from app.config import settings
 from core.models import ParsedResource, ResultCategory, SearchResult
@@ -48,8 +48,20 @@ class PlayableSearchOutcome:
 
 
 def _url_key(url: str) -> str:
+    """规范化搜索 URL，但保留真正决定剧集的查询参数。
+
+    例如 B 站多 P 视频的 ?p=2 / ?p=3 是不同剧集，不能像普通
+    跟踪参数一样删除；否则整部剧会被误去重成单独一集。
+    """
     p = urlparse(url)
-    return f"{p.scheme}://{p.netloc}{p.path}".rstrip("/")
+    tracking = {"spm", "from", "share_source", "share_medium", "vd_source", "feature"}
+    query = [
+        (key, value) for key, value in parse_qsl(p.query, keep_blank_values=True)
+        if key.lower() not in tracking and not key.lower().startswith("utm_")
+    ]
+    query.sort()
+    suffix = f"?{urlencode(query)}" if query else ""
+    return f"{p.scheme}://{p.netloc}{p.path}".rstrip("/") + suffix
 
 
 class SearchService:
@@ -94,17 +106,29 @@ class SearchService:
 
     @staticmethod
     def _query_variants(q: str) -> list[str]:
-        """循环查询的变体序列：通用词 + 各视频平台站内限定。
+        """跨平台、跨表达方式检索整部剧，而不是只找一条能播放的链接。
 
-        Bing 对 first 偏移翻页可能返回重复结果（实测被忽略），
-        用查询变体获得真实的新结果，直到找到可播放源。
+        不使用 site: 限定，避免遗漏未预先列入名单的视频站、长尾站点
+        和个人上传的播放列表。不同搜索短语用于覆盖单集页、合集页、
+        播放列表和季/集目录等不同索引形态。
         """
-        variants = [q, f"{q} 全集", f"{q} 在线观看", f"{q} 完整版", f"{q} 第1集"]
-        sites = ["bilibili.com", "youtube.com", "v.qq.com",
-                 "iqiyi.com", "youku.com", "mgtv.com"]
-        variants += [f"{q} site:{s}" for s in sites]
-        variants += [f"{q} 全集 site:{s}" for s in sites]
-        return variants
+        variants = [
+            q,
+            f"{q} 全集",
+            f"{q} 全部剧集",
+            f"{q} 分集列表",
+            f"{q} 播放列表",
+            f"{q} 每一集 在线观看",
+            f"{q} 完整版 视频",
+            f"{q} 第1集",
+            f"{q} 第2集",
+            f"{q} 第10集",
+            f"{q} 第20集",
+            f"{q} 第一季 全集",
+            f"{q} season episodes",
+        ]
+        # 保序去重，避免短剧名/查询词本身重复。
+        return list(dict.fromkeys(variants))
 
     def search_playable(self, query: str, max_candidates: int | None = None,
                         progress_cb: Callable[[str], None] | None = None,
@@ -114,7 +138,7 @@ class SearchService:
 
         - 资讯/作品条目不展示、不计数，仅留在 context 供元数据识别。
         - 视频候选先按剧名过滤干扰项，再用 yt-dlp 实际验证可播放性。
-        - 第 1 个变体并发调用 ddgr 与 Bing，其余变体使用 Bing。
+        - 每个通用变体都并发查询 ddgr 与 Bing，不限定具体视频平台。
         """
         from core.episodes.episode_service import EpisodeService
         from core.parser.resource_parser import parse_resources_grouped
@@ -136,7 +160,7 @@ class SearchService:
                 break
             raw: list[SearchResult] = []
             providers = []
-            if vi == 1 and not self.force_fallback:
+            if not self.force_fallback:
                 providers.append(("ddgr", self.ddgr))
             if settings.fallback_search_enabled:
                 providers.append(("Bing", self.bing))
@@ -202,8 +226,8 @@ class SearchService:
                     f"找到 {len(outcome.playable)} 个可播放源"
                 )
             if outcome.playable:
-                logger.info("已找到可播放源，停止循环（第 %d 个查询变体）", vi)
-                break
+                logger.info("第 %d 个查询变体累计找到 %d 个可播放页面，继续检索其他集和平台",
+                            vi, len(outcome.playable))
 
         logger.info("可播放验证搜索结束：%d 个可播放源 / 探测 %d 条候选 / %d 个变体",
                     len(outcome.playable), outcome.examined, outcome.pages)
@@ -229,8 +253,7 @@ class SearchService:
 
         seen: dict[str, SearchResult] = {}
         for r in results:
-            p = urlparse(r.url)
-            key = f"{p.scheme}://{p.netloc}{p.path}".rstrip("/")
+            key = _url_key(r.url)
             if key not in seen or len(r.snippet) > len(seen[key].snippet):
                 seen[key] = r
         return list(seen.values())
