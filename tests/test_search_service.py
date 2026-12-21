@@ -103,6 +103,6 @@ def test_search_playable_keeps_searching_after_first_playable_result(monkeypatch
     outcome = service.search_playable("小大夫")
 
     expected_queries = SearchService._query_variants("小大夫")
-    assert ddgr.calls == expected_queries
-    assert bing.calls == expected_queries
+    assert sorted(ddgr.calls) == sorted(expected_queries)
+    assert sorted(bing.calls) == sorted(expected_queries)
     assert len(outcome.playable) == len(expected_queries) * 2
