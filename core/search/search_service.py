@@ -1,4 +1,4 @@
-"""搜索服务：ddgr 主源 + Bing 降级，去重、可播放性校验与混合排序。"""
+"""搜索服务：ddgr 主源 + Bing 降级，去重与混合排序。"""
 from __future__ import annotations
 
 import logging
@@ -22,7 +22,7 @@ _PLATFORM_ORDER = [
 
 
 class SearchService:
-    """只向 UI 返回 yt-dlp 确认存在可播放媒体直链的搜索结果。"""
+    """保留视频页面候选；播放时由 MPV/yt-dlp 负责解析媒体流。"""
 
     def __init__(self, force_fallback: bool = False,
                  parser: YTDLPParser | None = None) -> None:
@@ -40,7 +40,6 @@ class SearchService:
             except DDGRUnavailableError as exc:
                 logger.warning("ddgr 不可用，切换降级源：%s", exc)
 
-        # 先校验 ddgr 结果；如果没有任何可播放结果，再尝试 Bing。
         results = self.filter_playable(self.deduplicate(raw_results))
         if not results and settings.fallback_search_enabled:
             try:
@@ -50,28 +49,21 @@ class SearchService:
             except Exception:
                 logger.exception("Bing 降级搜索失败")
 
-        logger.info("可播放搜索结果：%d 条", len(results))
+        logger.info("视频页面候选结果：%d 条", len(results))
         return self.mixed_sort(results)
 
     def filter_playable(self, results: list[SearchResult]) -> list[SearchResult]:
-        """批量用 yt-dlp 探测结果；无媒体直链、解析失败的网页不展示。"""
+        """筛选视频页面类型，不以 yt-dlp 是否返回直链作为搜索门槛。
+
+        Bilibili 等站点可能使用 DASH 分离音视频，或需要 MPV 内置
+        yt-dlp extractor 才能完成解析。搜索阶段只负责提供页面候选。
+        """
         candidates = [
             r for r in results
             if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
         ]
-        if not candidates:
-            logger.info("候选结果中没有支持的视频页面")
-            return []
-
-        parsed = self.parser.parse_many([r.url for r in candidates])
-        playable_urls = {
-            item.url for item in parsed
-            if item.playable and item.best_url
-        }
-        rejected = len(candidates) - len(playable_urls)
-        if rejected:
-            logger.info("过滤 %d 条无可播放直链的结果", rejected)
-        return [r for r in candidates if r.url in playable_urls]
+        logger.info("保留 %d 条视频页面候选", len(candidates))
+        return candidates
 
     @staticmethod
     def deduplicate(results: list[SearchResult]) -> list[SearchResult]:
