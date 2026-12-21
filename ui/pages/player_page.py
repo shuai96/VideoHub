@@ -476,9 +476,17 @@ class PlayerPage(QWidget):
 
     def stop_playback(self) -> None:
         self._progress_timer.stop()
+        if self.player.is_running and self._current:
+            self._save_progress()
         if self._fullscreen:
             self._exit_fullscreen(restart=False)
         self.player.stop()
+        self._current = None
+        self._current_url = None
+        self.play_pause_btn.setText("▶ 播放")
+        self.time_label.setText("00:00 / 00:00")
+        self.seek_slider.setValue(0)
+        self.video_placeholder.show()
 
 
 def _fmt(seconds: float) -> str:
