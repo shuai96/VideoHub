@@ -504,6 +504,13 @@ class PlayerPage(QWidget):
             self.video_placeholder.hide()
             self._progress_timer.start(1000)
             self.player.set_volume(self.volume_slider.value())
+            self.play_pause_btn.setText("⏸ 暂停")
+            self.speed_btn.setText(f"{self.player.speed:g}x")
+            self.title_label.setText(
+                f"正在播放 · {self._work.title} 第{self._current[1]:02d}集"
+                if self._work and self._current else "正在播放"
+            )
+            QTimer.singleShot(700, self._refresh_tracks)
             self._highlight(*self._current) if self._current else None
         else:
             self.video_placeholder.setText("重试失败\\n请更换资源或检查网络连接")
