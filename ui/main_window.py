@@ -100,6 +100,11 @@ class _DetailTask(QRunnable):
                 ]
                 parsed = parse_resources([r.url for r in targets])
             work = service.build_work(self.results, parsed)
+            try:
+                from database import repository as repo
+                repo.save_work(work)
+            except Exception:
+                logger.exception("后台保存影视作品与剧集失败")
             self.signals.finished.emit(self.generation, work)
         except Exception as exc:
             logger.exception("影视详情解析失败")
@@ -320,11 +325,6 @@ class MainWindow(QMainWindow):
         if generation != self._detail_generation:
             return
         self._current_work = work
-        try:
-            from database import repository as repo
-            repo.save_work(work)
-        except Exception:
-            logger.exception("保存影视作品与剧集失败")
         self.state.set_work(work)
         if not work.episodes:
             self.detail_page.completeness_label.setText(
