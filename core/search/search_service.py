@@ -133,18 +133,29 @@ class SearchService:
             if outcome.examined >= cap:
                 break
             raw: list[SearchResult] = []
+            providers = []
             if vi == 1 and not self.force_fallback:
-                try:
-                    raw = self.ddgr.search(variant)
-                    logger.info("ddgr「%s」返回 %d 条", variant, len(raw))
-                except DDGRUnavailableError as exc:
-                    logger.warning("ddgr 不可用，切换降级源：%s", exc)
-            if not raw and settings.fallback_search_enabled:
-                try:
-                    raw = self.bing.search(variant)
-                    logger.info("Bing「%s」返回 %d 条", variant, len(raw))
-                except Exception:
-                    logger.exception("Bing 搜索失败")
+                providers.append(("ddgr", self.ddgr))
+            if settings.fallback_search_enabled:
+                providers.append(("Bing", self.bing))
+
+            # 主源与降级源并发请求，避免等待一个搜索源超时后才启动另一个。
+            if providers:
+                with ThreadPoolExecutor(max_workers=len(providers)) as executor:
+                    futures = {
+                        executor.submit(provider.search, variant): name
+                        for name, provider in providers
+                    }
+                    for future in as_completed(futures):
+                        name = futures[future]
+                        try:
+                            found = future.result()
+                            raw.extend(found)
+                            logger.info("%s「%s」返回 %d 条", name, variant, len(found))
+                        except DDGRUnavailableError as exc:
+                            logger.warning("ddgr 不可用：%s", exc)
+                        except Exception:
+                            logger.exception("%s 搜索失败：%s", name, variant)
             if not raw:
                 continue
 
