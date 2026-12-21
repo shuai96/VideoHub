@@ -68,7 +68,6 @@ class MpvPlayer:
             "--force-window=yes", "--keep-open=yes", "--ytdl=yes",
             # 输入由 Qt 播放页处理，避免 MPV 在嵌入模式下抢走 Esc/F11 等按键。
             "--input-default-bindings=no", "--input-vo-keyboard=no",
-            "--input-vo-mouse=no",
             f"--log-file={log_path}", f"--msg-level=all={_mpv_msg_level()}",
             f"--volume={self._volume}", f"--speed={self._speed}", "--osd-level=1",
         ]
