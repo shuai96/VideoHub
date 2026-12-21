@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from threading import Event
 
 from PySide6.QtCore import Qt, QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -54,7 +55,11 @@ class _SearchTask(QRunnable):
         super().__init__()
         self.query = query
         self.generation = generation
+        self.cancel_event = Event()
         self.signals = _SearchSignals()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
 
     def run(self) -> None:
         try:
@@ -62,6 +67,7 @@ class _SearchTask(QRunnable):
             outcome = SearchService().search_playable(
                 self.query,
                 progress_cb=lambda msg: self.signals.progress.emit(msg),
+                cancel_event=self.cancel_event,
             )
             self.signals.finished.emit(self.generation, outcome)
         except Exception as exc:
@@ -125,6 +131,7 @@ class MainWindow(QMainWindow):
         self._pending_query = ""
         self._search_generation = 0
         self._detail_generation = 0
+        self._active_search_task: _SearchTask | None = None
         self._search_pool = QThreadPool(self)
         self._search_pool.setMaxThreadCount(2)
         self._build_ui()
@@ -286,6 +293,8 @@ class MainWindow(QMainWindow):
             self.home_page.refresh_recent()
         except Exception:
             logger.exception("写入搜索历史失败")
+        if self._active_search_task is not None:
+            self._active_search_task.cancel()
         self._search_generation += 1
         generation = self._search_generation
         self.search_page.status.setText("正在搜索并验证可播放源，找不到会自动翻页继续…")
@@ -293,6 +302,7 @@ class MainWindow(QMainWindow):
         task.signals.finished.connect(self._on_search_finished)
         task.signals.failed.connect(self._on_search_failed)
         task.signals.progress.connect(self._on_search_progress)
+        self._active_search_task = task
         self._search_pool.start(task)
 
     def _on_search_progress(self, message: str) -> None:
@@ -303,12 +313,14 @@ class MainWindow(QMainWindow):
             return
         logger.info("UI 搜索完成：%d 个可播放源（探测 %d 条候选）",
                     len(outcome.playable), outcome.examined)
+        self._active_search_task = None
         self._last_outcome = outcome
         self.search_page.on_results(outcome.playable, examined=outcome.examined)
 
     def _on_search_failed(self, generation: int, message: str) -> None:
         if generation != self._search_generation:
             return
+        self._active_search_task = None
         self.search_page.on_error(message)
 
     def _on_open_detail(self, selected: SearchResult) -> None:
@@ -359,7 +371,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         try:
             self.player_page.stop_playback()
-            self._search_pool.waitForDone(3000)
+            if self._active_search_task is not None:
+                self._active_search_task.cancel()
+            self._search_pool.waitForDone(5000)
         finally:
             super().closeEvent(event)
 
