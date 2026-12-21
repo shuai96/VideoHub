@@ -125,11 +125,23 @@ class PlayerPage(QWidget):
         episode_id = repo.get_episode_id(season, number)
         start_time = repo.load_progress(episode_id) if episode_id else 0.0
 
-        # MPV needs a native window ID; create the native surface only now,
-        # when the player page is actually used.
-        self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
-        wid = int(self.video_widget.winId())
-        self.player.wid = wid
+        # mpv --wid embeds into X11/Win32 windows, but a Qt Wayland
+        # surface is not a valid X11 window ID. On Wayland, let MPV open its
+        # own window; on X11, embed it in this widget.
+        import os
+        is_wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and (
+            os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+        )
+        if is_wayland:
+            self.player.wid = None
+            self.video_placeholder.setText(
+                "正在启动 MPV 独立播放窗口…\\n"
+                "Wayland 环境下使用独立窗口播放"
+            )
+        else:
+            self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
+            self.player.wid = int(self.video_widget.winId())
+
         if self.player.start(resource.best_url, start_time=start_time):
             self._progress_timer.start(1000)
             self.play_pause_btn.setText("⏸ 暂停")
