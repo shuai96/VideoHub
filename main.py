@@ -3,7 +3,6 @@
 
 用法：
   python main.py search "不死法医" [--parse] [--fallback] [--json PATH]
-  python main.py demo
   python main.py ui
 """
 from __future__ import annotations
@@ -92,18 +91,6 @@ def cmd_search(args: argparse.Namespace) -> None:
         print(f"JSON 已导出：{out}")
 
 
-def cmd_demo(args: argparse.Namespace) -> None:
-    bootstrap()
-    from core.demo_data import build_work_for_title
-
-    work = build_work_for_title("不死法医")
-    rep = EpisodeService("不死法医").completeness(work)
-    print("\n=== [DEMO] 不死法医 ===")
-    print(f"作品: {work.title} | 预期: {work.expected_episodes} | 简介: {work.synopsis[:30]}...")
-    print(f"剧集(排序): {[f'S{e.season}E{e.number:02}' for e in work.sorted_episodes()]}")
-    print(f"完整度: 预期={rep.expected} 找到={rep.found} 缺失={rep.missing} 可播放={rep.playable}")
-    print("核心链路验证通过 ✓")
-
 
 def cmd_ui(args: argparse.Namespace) -> None:
     from ui.main_window import run_app
@@ -122,8 +109,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", metavar="PATH")
     p.set_defaults(func=cmd_search)
 
-    p = sub.add_parser("demo", help="用 fixture 验证完整链路")
-    p.set_defaults(func=cmd_demo)
 
     p = sub.add_parser("ui", help="启动桌面 UI")
     p.set_defaults(func=cmd_ui)
