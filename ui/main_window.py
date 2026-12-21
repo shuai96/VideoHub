@@ -246,6 +246,10 @@ class MainWindow(QMainWindow):
         if page is None or btn is None:
             return
         self.stack.setCurrentWidget(page)
+        if key in ("library", "history", "favorites"):
+            refresh = getattr(page, "refresh", None)
+            if callable(refresh):
+                refresh()
         if not btn.isChecked():
             btn.setChecked(True)
 
