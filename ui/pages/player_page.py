@@ -1,4 +1,4 @@
-"""视频播放页：视频区 + 右侧剧集列表 + 控制条（MPV 内核）。"""
+""""视频播放页：视频区 + 右侧剧集列表 + 控制条（MPV 内核）。"""
 from __future__ import annotations
 
 import logging
@@ -16,6 +16,28 @@ from ui.app_state import AppState
 logger = logging.getLogger(__name__)
 
 
+class _FullscreenVideoWindow(QWidget):
+    """独立的视频全屏承载窗口，不改变应用主窗口状态。"""
+
+    def __init__(self, exit_callback, parent=None) -> None:
+        super().__init__(parent, Qt.Window | Qt.FramelessWindowHint)
+        self._exit_callback = exit_callback
+        self.setObjectName("fullscreen_video_window")
+        self.setStyleSheet("background-color: #000000;")
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Escape, Qt.Key_F11):
+            self._exit_callback()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        self._exit_callback()
+        event.accept()
+
+
 class PlayerPage(QWidget):
     def __init__(self, state: AppState, parent=None) -> None:
         super().__init__(parent)
@@ -24,6 +46,9 @@ class PlayerPage(QWidget):
         self.player = MpvPlayer()
         self._work: Work | None = None
         self._current: tuple[int, int] | None = None
+        self._current_url: str | None = None
+        self._fullscreen_window: _FullscreenVideoWindow | None = None
+        self._fullscreen = False
         self._progress_timer = QTimer(self)
         self._progress_timer.timeout.connect(self._update_progress)
         self.state.work_changed.connect(self.set_work)
@@ -46,15 +71,12 @@ class PlayerPage(QWidget):
         self.video_widget = QWidget()
         self.video_widget.setObjectName("video_widget")
         self.video_widget.setMinimumSize(640, 360)
-        # Delay native-window creation until playback starts. Creating an
-        # # embedded MPV surface while this stacked page is hidden can steal
-        # mouse input from other pages on some Linux window systems.
         self.video_placeholder = QLabel("选择一集开始播放\n\n（MPV 内核 · 倍速 / 全屏 / 进度记忆）")
         self.video_placeholder.setObjectName("video_placeholder")
         self.video_placeholder.setAlignment(Qt.AlignCenter)
-        video_layout = QVBoxLayout(self.video_widget)
-        video_layout.setContentsMargins(0, 0, 0, 0)
-        video_layout.addWidget(self.video_placeholder)
+        self.video_layout = QVBoxLayout(self.video_widget)
+        self.video_layout.setContentsMargins(0, 0, 0, 0)
+        self.video_layout.addWidget(self.video_placeholder)
         left.addWidget(self.video_widget, stretch=1)
 
         controls = QHBoxLayout()
@@ -99,6 +121,7 @@ class PlayerPage(QWidget):
         self._work = work
         self.episode_list.clear()
         if not work:
+            self.stop_playback()
             self._show_empty()
             return
         self.title_label.setText(f"播放 · {work.title}")
@@ -121,14 +144,15 @@ class PlayerPage(QWidget):
             logger.warning("第%d集没有可交给 MPV 解析的资源", number)
             return
 
+        if self._fullscreen:
+            self._exit_fullscreen()
         self._current = (season, number)
+        self._current_url = resource.url
         self.video_placeholder.hide()
         from database import repository as repo
         episode_id = repo.get_episode_id(season, number)
         start_time = repo.load_progress(episode_id) if episode_id else 0.0
 
-        # 始终嵌入 UI 内播放：run_app 已在 Wayland 会话下强制 Qt 走
-        # Xwayland(xcb)，winId() 是真实 X11 窗口 ID，MPV --wid 可直接嵌入。
         self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
         self.player.wid = int(self.video_widget.winId())
 
@@ -138,6 +162,7 @@ class PlayerPage(QWidget):
             self.title_label.setText(f"正在播放 · {self._work.title} 第{number:02d}集")
             self._highlight(season, number)
         else:
+            self._current_url = None
             self.video_placeholder.setText("MPV 启动失败\n请检查 mpv 是否安装、播放地址是否有效")
             self.video_placeholder.show()
 
@@ -161,12 +186,15 @@ class PlayerPage(QWidget):
         self._step(-1)
 
     def _step(self, delta: int) -> None:
-        if not self._work or not self._current:
+        if not self._work:
             return
-        eps = self._work.sorted_episodes()
+        # 跳过没有可播放资源的集，避免点击“下一集”后停在空集。
+        eps = [e for e in self._work.sorted_episodes() if e.is_playable]
+        if not eps:
+            return
         idx = next((i for i, e in enumerate(eps)
                     if (e.season, e.number) == self._current), -1)
-        nxt = idx + delta
+        nxt = (idx + delta) if idx >= 0 else (0 if delta > 0 else len(eps) - 1)
         if 0 <= nxt < len(eps):
             self.play_episode(eps[nxt].season, eps[nxt].number)
 
@@ -176,15 +204,69 @@ class PlayerPage(QWidget):
         self.player.set_speed(nxt)
         self.speed_btn.setText(f"{nxt:g}x")
 
+    def _capture_playback_state(self) -> tuple[float, bool, float]:
+        if not self.player.is_running:
+            return 0.0, False, self.player.speed
+        return self.player.time_pos, self.player.paused, self.player.speed
+
+    def _restart_for_surface(self, start_time: float, paused: bool, speed: float) -> None:
+        """MPV 的 --wid 在启动时绑定；视频窗口换父级后需重建嵌入会话。"""
+        if not self._current_url:
+            return
+        self.player.stop()
+        self.player.wid = int(self.video_widget.winId())
+        if not self.player.start(self._current_url, start_time=start_time, use_ytdl=True):
+            logger.error("切换全屏承载窗口后，MPV 重新嵌入失败")
+            return
+        self.player.set_speed(speed)
+        if paused:
+            self.player.pause()
+        self.play_pause_btn.setText("▶ 播放" if paused else "⏸ 暂停")
+
     def _toggle_fullscreen(self) -> None:
-        # 嵌入模式下 mpv 自身 fullscreen 无效，用 Qt 主窗口全屏代替。
-        win = self.window()
-        if win.isFullScreen():
-            win.showNormal()
-            self.fullscreen_btn.setText("全屏")
+        if self._fullscreen:
+            self._exit_fullscreen()
         else:
-            win.showFullScreen()
-            self.fullscreen_btn.setText("退出全屏")
+            self._enter_fullscreen()
+
+    def _enter_fullscreen(self) -> None:
+        if self._fullscreen:
+            return
+        pos, paused, speed = self._capture_playback_state()
+        self.player.stop()
+        self._fullscreen_window = _FullscreenVideoWindow(self._exit_fullscreen)
+        layout = QVBoxLayout(self._fullscreen_window)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.video_widget.setMinimumSize(1, 1)
+        self.video_widget.setParent(self._fullscreen_window)
+        layout.addWidget(self.video_widget)
+        self.video_widget.show()
+        self._fullscreen = True
+        self.fullscreen_btn.setText("退出全屏")
+        self._fullscreen_window.showFullScreen()
+        self._fullscreen_window.activateWindow()
+        self._fullscreen_window.setFocus()
+        if self._current_url:
+            self._restart_for_surface(pos, paused, speed)
+
+    def _exit_fullscreen(self) -> None:
+        if not self._fullscreen:
+            return
+        pos, paused, speed = self._capture_playback_state()
+        self.player.stop()
+        window = self._fullscreen_window
+        self._fullscreen_window = None
+        self.video_widget.setParent(self)
+        self.video_layout.addWidget(self.video_widget)
+        self.video_widget.setMinimumSize(640, 360)
+        self.video_widget.show()
+        self._fullscreen = False
+        self.fullscreen_btn.setText("全屏")
+        if window:
+            window.close()
+            window.deleteLater()
+        if self._current_url:
+            self._restart_for_surface(pos, paused, speed)
 
     def _on_seek(self, value: int) -> None:
         if self.player.is_running and self.player.duration > 0:
@@ -214,9 +296,12 @@ class PlayerPage(QWidget):
         self.time_label.setText("00:00 / 00:00")
         self.seek_slider.setValue(0)
         self._current = None
+        self._current_url = None
 
     def stop_playback(self) -> None:
         self._progress_timer.stop()
+        if self._fullscreen:
+            self._exit_fullscreen()
         self.player.stop()
 
 
