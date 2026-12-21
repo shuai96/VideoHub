@@ -1,13 +1,13 @@
-# VideoSearch
+# VideoHub
 
 全网视频搜索与剧集整理工具。输入影视名称 → 搜索全网资源 → 识别完整剧集 → 选择剧集 → 播放。
 
-技术栈：Python 3.13 + PySide6 / ddgr（--noua）/ yt-dlp / MPV / SQLite + SQLAlchemy / httpx / Pydantic Settings。
+技术栈：Python 3.12+ + PySide6 / ddgr（--noua）/ yt-dlp / MPV / SQLite + SQLAlchemy / httpx / Pydantic Settings。
 
 ## 启动
 
 ```bash
-cd /home/shuai/Projects/VideoHub
+cd ~/Projects/VideoHub
 
 # 桌面 UI（内置单实例保护，重复启动只激活已有窗口）
 .venv/bin/python main.py ui
@@ -21,6 +21,18 @@ cd /home/shuai/Projects/VideoHub
 # 测试
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/ -q
 ```
+
+## 播放器功能
+
+- 视频区域独立全屏，不会将整个应用窗口切换为全屏；支持双击、F / F11、Esc。
+- 播放 / 暂停、停止、进度拖动、音量、0.5x–2.0x 倍速。
+- 支持 MPV 可用的音轨与字幕轨切换。
+- 支持自动连播、上一集 / 下一集、断点续播。
+- 播放进程意外退出时显示重试入口。
+- 快捷键：空格播放/暂停，左右方向键快退/快进 10 秒，上下方向键调节音量，F 全屏，Esc 退出全屏。
+- 本地影视库、收藏与观看历史保存在 SQLite。
+
+说明：音轨/字幕/视频质量选项取决于站点和 MPV 实际解析出的轨道；并非每个网页都提供多音轨或多清晰度。站点登录、地区限制和网络访问也会影响播放结果。
 
 ## 日志与级别开关
 
