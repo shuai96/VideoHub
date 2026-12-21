@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import shlex
+import time
 from typing import Any
 
 from app.config import settings
@@ -98,9 +99,19 @@ class DDGRProvider:
 
     def search(self, query: str) -> list[SearchResult]:
         cmd = self._build_command(query)
-        result = run_command(cmd, timeout=self.timeout, label="ddgr")
-        if result.error:
-            raise DDGRUnavailableError(result.error)
+        result = None
+        for attempt in range(2):
+            result = run_command(cmd, timeout=self.timeout, label="ddgr")
+            if not result.error and result.returncode == 0:
+                break
+            # 命令不存在等永久错误不重试；超时/临时非零退出最多补偿一次。
+            if result.error and "超时" not in result.error:
+                raise DDGRUnavailableError(result.error)
+            if attempt == 0:
+                logger.warning("ddgr 请求失败，0.5 秒后重试：%s", result.error or result.returncode)
+                time.sleep(0.5)
+        if result is None or result.error:
+            raise DDGRUnavailableError(result.error if result else "ddgr 未返回结果")
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "").strip()[:300]
             raise DDGRUnavailableError(f"ddgr 返回码 {result.returncode}：{detail}")
