@@ -43,3 +43,66 @@ def test_filter_playable_drops_non_video_search_pages():
 
     assert results == []
     assert parser.called is False
+
+
+
+def test_episode_query_parameters_are_not_deduplicated():
+    from core.search.search_service import _url_key
+
+    first = "https://www.bilibili.com/video/BV123?p=1"
+    second = "https://www.bilibili.com/video/BV123?p=2"
+    tracked = "https://www.bilibili.com/video/BV123?p=2&spm_id_from=333.999"
+
+    assert _url_key(first) != _url_key(second)
+    assert _url_key(second) == _url_key(tracked)
+    assert len(SearchService.deduplicate([_result(first), _result(second)])) == 2
+
+
+def test_query_variants_are_not_limited_to_known_platforms():
+    variants = SearchService._query_variants("小大夫")
+
+    assert len(variants) >= 10
+    assert any("分集列表" in item for item in variants)
+    assert any("播放列表" in item for item in variants)
+    assert all("site:" not in item for item in variants)
+
+
+def test_search_playable_keeps_searching_after_first_playable_result(monkeypatch):
+    from core.models import ParsedResource
+    from core.search.search_service import SearchService
+    import core.parser.resource_parser as resource_parser
+
+    class FakeProvider:
+        def __init__(self, prefix):
+            self.prefix = prefix
+            self.calls = []
+
+        def search(self, query):
+            self.calls.append(query)
+            index = len(self.calls)
+            url = f"https://{self.prefix}.example/episode/{index}"
+            return [SearchResult(
+                title=f"小大夫 第{index}集", url=url,
+                category=ResultCategory.RESOURCE, platform=Platform.OTHER,
+            )]
+
+    service = SearchService()
+    ddgr = FakeProvider("ddgr")
+    bing = FakeProvider("bing")
+    service.ddgr = ddgr
+    service.bing = bing
+
+    def fake_parse(urls):
+        return {
+            url: [ParsedResource(url=url, title="小大夫", episode=i + 1, playable=True)]
+            for i, url in enumerate(urls)
+        }
+
+    monkeypatch.setattr(resource_parser, "parse_resources_grouped", fake_parse)
+
+    outcome = service.search_playable("小大夫")
+
+    expected_queries = SearchService._query_variants("小大夫")
+    assert ddgr.calls == expected_queries
+    assert bing.calls == expected_queries
+    assert len(outcome.playable) == len(expected_queries) * 2
