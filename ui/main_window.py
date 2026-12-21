@@ -143,11 +143,19 @@ class MainWindow(QMainWindow):
             return
         self._player_fullscreen = enabled
         if enabled:
+            self._player_fullscreen_was_maximized = self.isMaximized()
+            self._player_fullscreen_previous_geometry = self.geometry()
             self.sidebar.hide()
             self.topbar.hide()
             self.showFullScreen()
         else:
-            self.showNormal()
+            if getattr(self, "_player_fullscreen_was_maximized", False):
+                self.showMaximized()
+            else:
+                self.showNormal()
+                previous = getattr(self, "_player_fullscreen_previous_geometry", None)
+                if previous is not None:
+                    self.setGeometry(previous)
             self.sidebar.show()
             self.topbar.show()
 
