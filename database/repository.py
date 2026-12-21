@@ -1,0 +1,109 @@
+"""仓储层：常用数据库操作。"""
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import select
+
+from database.models import (
+    EpisodeRecord, ResourceRecord, SearchRecord, WatchProgress,
+    WorkRecord, get_session,
+)
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def add_search(query: str) -> None:
+    with get_session() as s:
+        s.add(SearchRecord(query=query, created_at=_now()))
+        s.commit()
+
+
+def recent_searches(limit: int = 10) -> list[str]:
+    with get_session() as s:
+        rows = s.execute(
+            select(SearchRecord).order_by(SearchRecord.created_at.desc()).limit(limit)
+        ).scalars().all()
+    seen, out = set(), []
+    for r in rows:
+        if r.query not in seen:
+            seen.add(r.query)
+            out.append(r.query)
+    return out
+
+
+def save_work(work) -> int:
+    with get_session() as s:
+        row = s.execute(select(WorkRecord).where(WorkRecord.title == work.title)).scalar_one_or_none()
+        if row is None:
+            row = WorkRecord(
+                title=work.title, year=work.year, region=work.region,
+                expected_episodes=work.expected_episodes, synopsis=work.synopsis,
+            )
+            s.add(row)
+            s.flush()
+        else:
+            row.expected_episodes = work.expected_episodes
+            row.year = work.year or row.year
+
+        for ep in work.sorted_episodes():
+            ep_row = s.execute(
+                select(EpisodeRecord).where(
+                    EpisodeRecord.work_id == row.id,
+                    EpisodeRecord.season == ep.season,
+                    EpisodeRecord.number == ep.number,
+                )
+            ).scalar_one_or_none()
+            if ep_row is None:
+                ep_row = EpisodeRecord(work_id=row.id, season=ep.season, number=ep.number, title=ep.title)
+                s.add(ep_row)
+                s.flush()
+            for res in ep.resources:
+                exists = s.execute(
+                    select(ResourceRecord).where(
+                        ResourceRecord.episode_id == ep_row.id, ResourceRecord.url == res.url
+                    )
+                ).scalar_one_or_none()
+                if exists is None:
+                    s.add(ResourceRecord(
+                        episode_id=ep_row.id,
+                        platform=res.platform.value if hasattr(res.platform, "value") else str(res.platform),
+                        url=res.url, play_url=res.best_url, duration=res.duration,
+                        playable=res.playable, title=res.title,
+                    ))
+        s.commit()
+        return row.id
+
+
+def get_episode_id(season: int, number: int) -> int | None:
+    with get_session() as s:
+        ep = s.execute(
+            select(EpisodeRecord).where(
+                EpisodeRecord.season == season, EpisodeRecord.number == number
+            )
+        ).scalars().first()
+        return ep.id if ep else None
+
+
+def save_progress(episode_id: int, position: float, duration: float) -> None:
+    with get_session() as s:
+        row = s.execute(
+            select(WatchProgress).where(WatchProgress.episode_id == episode_id)
+        ).scalar_one_or_none()
+        if row is None:
+            row = WatchProgress(episode_id=episode_id)
+            s.add(row)
+        row.position = position
+        row.duration = duration
+        row.updated_at = _now()
+        s.commit()
+
+
+def load_progress(episode_id: int) -> float:
+    with get_session() as s:
+        wp = s.execute(
+            select(WatchProgress).where(WatchProgress.episode_id == episode_id)
+        ).scalar_one_or_none()
+        return wp.position if wp else 0.0

@@ -1,0 +1,104 @@
+"""整合搜索+解析结果 → Work。去重、按集数排序、完整度检测。
+
+红线：
+- 预期集数只来自作品元数据，不用搜索网页数量推测。
+- playable 只来自 yt-dlp 实际解析出的直链。
+- 按剧名过滤干扰项（如"夜行法医"混入"不死法医"）。
+"""
+from __future__ import annotations
+
+import logging
+import re
+from collections import defaultdict
+
+from core.models import (
+    CompletenessReport, Episode, ParsedResource, ResultCategory, SearchResult, Work,
+)
+from core.parser.episode_extractor import extract
+
+logger = logging.getLogger(__name__)
+
+
+class EpisodeService:
+    def __init__(self, title: str, aliases: list[str] | None = None) -> None:
+        self.title = title
+        self.aliases = aliases or []
+
+    def is_relevant(self, text: str) -> bool:
+        norm = _normalize(text)
+        return any(_normalize(name) and _normalize(name) in norm
+                   for name in [self.title] + self.aliases)
+
+    def infer_expected_episodes(self, works: list[SearchResult]) -> int | None:
+        for r in works:
+            if r.category != ResultCategory.WORK or not self.is_relevant(r.title):
+                continue
+            hint = extract(f"{r.title} {r.snippet}")
+            if hint.total_episodes:
+                return hint.total_episodes
+        return None
+
+    def infer_metadata(self, works: list[SearchResult]) -> dict:
+        meta: dict = {}
+        for r in works:
+            if r.category != ResultCategory.WORK or not self.is_relevant(r.title):
+                continue
+            text = f"{r.title} {r.snippet}"
+            if meta.get("year") is None and (ym := re.search(r"(19|20)\d{2}", text)):
+                meta["year"] = int(ym.group(0))
+            if meta.get("synopsis") is None and len(r.snippet) > 30:
+                meta["synopsis"] = r.snippet
+            if meta.get("region") is None:
+                for region in ("美国", "英国", "日本", "韩国", "中国"):
+                    if region in text:
+                        meta["region"] = region
+                        break
+        return meta
+
+    def build_work(self, search_results: list[SearchResult],
+                   parsed_resources: list[ParsedResource]) -> Work:
+        relevant = [r for r in search_results if self.is_relevant(f"{r.title} {r.snippet}")]
+        works_meta = [r for r in relevant if r.category == ResultCategory.WORK]
+        meta = self.infer_metadata(works_meta)
+
+        work = Work(
+            title=self.title, year=meta.get("year"), region=meta.get("region", ""),
+            synopsis=meta.get("synopsis", ""),
+            expected_episodes=self.infer_expected_episodes(works_meta),
+        )
+
+        by_key: dict[tuple[int, int], list[ParsedResource]] = defaultdict(list)
+        for res in parsed_resources:
+            if not self.is_relevant(res.title) or res.episode is None:
+                continue
+            by_key[(res.season or 1, res.episode)].append(res)
+
+        for (season, number), resources in by_key.items():
+            ep = Episode(season=season, number=number, title=_pick_title(resources))
+            for r in resources:
+                ep.add_resource(r)
+            work.add_episode(ep)
+        return work
+
+    def completeness(self, work: Work, season: int = 1) -> CompletenessReport:
+        eps = [e for e in work.episodes.values() if e.season == season]
+        found = len(eps)
+        playable = sum(1 for e in eps if e.is_playable)
+        expected = work.expected_episodes
+        missing_numbers: list[int] = []
+        if expected:
+            present = {e.number for e in eps}
+            missing_numbers = [n for n in range(1, expected + 1) if n not in present]
+        return CompletenessReport(
+            expected=expected, found=found, missing=len(missing_numbers),
+            playable=playable, missing_numbers=missing_numbers, season=season,
+        )
+
+
+def _pick_title(resources: list[ParsedResource]) -> str:
+    titles = [r.title for r in resources if r.title]
+    return max(titles, key=len) if titles else ""
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE).lower()

@@ -1,0 +1,190 @@
+"""MPV 播放内核：IPC socket 通信。
+
+注意：headless 环境必须用 --vo=null --ao=null，否则 IPC 事件循环卡死。
+IPC 读取用持久 buffer + recv，不能用 makefile()（会丢响应）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+class MpvPlayer:
+    def __init__(self, mpv_path: str | None = None, wid: int | None = None,
+                 headless: bool | None = None) -> None:
+        self.mpv_path = mpv_path or settings.mpv_path
+        self.wid = wid
+        self.headless = headless if headless is not None else not bool(os.environ.get("DISPLAY"))
+        self.proc: subprocess.Popen | None = None
+        self.socket_path: str | None = None
+        self._sock: socket.socket | None = None
+        self._request_id = 0
+        self._buffer = ""
+        self._volume = settings.default_volume
+        self._speed = settings.default_speed
+
+    def start(self, url: str, start_time: float = 0.0) -> bool:
+        self.stop()
+        self.socket_path = str(Path(tempfile.gettempdir()) / f"videosearch_mpv_{os.getpid()}.sock")
+        if os.path.exists(self.socket_path):
+            os.unlink(self.socket_path)
+        cmd = [
+            self.mpv_path, f"--input-ipc-server={self.socket_path}",
+            "--force-window=yes", "--keep-open=yes", "--no-config",
+            f"--volume={self._volume}", f"--speed={self._speed}", "--osd-level=1",
+        ]
+        if self.headless:
+            cmd += ["--vo=null", "--ao=null"]
+        if self.wid:
+            cmd.append(f"--wid={self.wid}")
+        if start_time > 0:
+            cmd.append(f"--start={start_time}")
+        cmd.append(url)
+        logger.info("启动 mpv：%s", " ".join(cmd[:6]) + " ...")
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except FileNotFoundError:
+            logger.error("mpv 未安装：%s", self.mpv_path)
+            return False
+        for _ in range(50):
+            if os.path.exists(self.socket_path):
+                try:
+                    self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self._sock.connect(self.socket_path)
+                    return True
+                except OSError:
+                    pass
+            time.sleep(0.1)
+        return False
+
+    def stop(self) -> None:
+        if self._sock:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.proc = None
+        if self.socket_path and os.path.exists(self.socket_path):
+            try:
+                os.unlink(self.socket_path)
+            except OSError:
+                pass
+        self.socket_path = None
+        self._buffer = ""
+
+    @property
+    def is_running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def _command(self, *args: Any) -> dict[str, Any] | None:
+        if not self._sock:
+            return None
+        self._request_id += 1
+        rid = self._request_id
+        payload = json.dumps({"command": list(args), "request_id": rid}) + "\n"
+        try:
+            self._sock.sendall(payload.encode("utf-8"))
+            self._sock.settimeout(2.0)
+            deadline = time.time() + 2.0
+            while time.time() < deadline:
+                while "\n" in self._buffer:
+                    line, self._buffer = self._buffer.split("\n", 1)
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        msg = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if msg.get("request_id") == rid:
+                        return msg
+                chunk = self._sock.recv(65536).decode("utf-8", errors="replace")
+                if not chunk:
+                    break
+                self._buffer += chunk
+        except (OSError, socket.timeout) as exc:
+            logger.debug("IPC 命令失败：%s", exc)
+        return None
+
+    def get_property(self, name: str) -> Any:
+        resp = self._command("get_property", name)
+        return resp.get("data") if resp and resp.get("error") == "success" else None
+
+    def set_property(self, name: str, value: Any) -> None:
+        self._command("set_property", name, value)
+
+    def toggle_pause(self) -> None:
+        self._command("cycle", "pause")
+
+    def pause(self) -> None:
+        self.set_property("pause", True)
+
+    def resume(self) -> None:
+        self.set_property("pause", False)
+
+    @property
+    def paused(self) -> bool:
+        return bool(self.get_property("pause"))
+
+    @property
+    def time_pos(self) -> float:
+        return float(self.get_property("time-pos") or 0.0)
+
+    @property
+    def duration(self) -> float:
+        return float(self.get_property("duration") or 0.0)
+
+    def seek(self, seconds: float, absolute: bool = True) -> None:
+        self._command("seek", seconds, "absolute" if absolute else "relative")
+
+    def set_volume(self, volume: int) -> None:
+        self._volume = max(0, min(100, volume))
+        self.set_property("volume", self._volume)
+
+    @property
+    def volume(self) -> int:
+        return int(self.get_property("volume") or self._volume)
+
+    def set_speed(self, speed: float) -> None:
+        self._speed = max(0.5, min(2.0, speed))
+        self.set_property("speed", self._speed)
+
+    @property
+    def speed(self) -> float:
+        return float(self.get_property("speed") or self._speed)
+
+    def toggle_fullscreen(self) -> None:
+        self._command("cycle", "fullscreen")
+
+    def load_url(self, url: str, start_time: float = 0.0) -> None:
+        if not self.is_running:
+            self.start(url, start_time)
+            return
+        self._command("playlist-clear")
+        self._command("loadfile", url, "replace")
+        if start_time > 0:
+            self.set_property("time-pos", start_time)
+
+    def quit(self) -> None:
+        if self._sock:
+            self._command("quit")
+            time.sleep(0.2)
+        self.stop()

@@ -1,0 +1,88 @@
+/* VideoSearch 深色影视主题
+   主背景 #101116 / 侧边栏 #171820 / 卡片 #20212B /
+   强调色 #8B7CFF / 文字 #F4F4F7 / 辅助 #92939F / 圆角 10-14px
+*/
+QWidget {
+    background-color: #101116;
+    color: #F4F4F7;
+    font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+}
+
+/* 侧边栏 */
+#sidebar { background-color: #171820; border-right: 1px solid #20212B; }
+#logo { font-size: 22px; font-weight: bold; color: #8B7CFF; padding: 24px 20px 20px 20px; }
+#nav_container QPushButton {
+    background-color: transparent; color: #92939F; text-align: left;
+    padding: 14px 22px; border: none; border-radius: 10px; margin: 2px 10px; font-size: 15px;
+}
+#nav_container QPushButton:hover { background-color: #20212B; color: #F4F4F7; }
+#nav_container QPushButton:checked { background-color: #8B7CFF; color: #FFFFFF; }
+
+/* 顶部栏 */
+#topbar { background-color: #171820; border-bottom: 1px solid #20212B; }
+QLineEdit#search_input {
+    background-color: #20212B; border: 1px solid #2A2B38; border-radius: 12px;
+    padding: 12px 18px; color: #F4F4F7; font-size: 15px;
+    selection-background-color: #8B7CFF;
+}
+QLineEdit#search_input:focus { border: 1px solid #8B7CFF; }
+QPushButton#search_button {
+    background-color: #8B7CFF; color: #FFFFFF; border: none; border-radius: 12px;
+    padding: 12px 28px; font-size: 15px; font-weight: bold;
+}
+QPushButton#search_button:hover { background-color: #9C8EFF; }
+
+/* 标题 */
+#page_title { font-size: 30px; font-weight: bold; color: #F4F4F7; }
+#page_subtitle { font-size: 15px; color: #92939F; }
+#section_title { font-size: 19px; font-weight: bold; color: #F4F4F7; }
+
+/* 卡片 */
+#card { background-color: #20212B; border-radius: 14px; padding: 20px; }
+#card_title { font-size: 17px; font-weight: bold; color: #F4F4F7; }
+#card_subtitle { font-size: 13px; color: #92939F; }
+QPushButton#primary_button {
+    background-color: #8B7CFF; color: #FFFFFF; border: none; border-radius: 10px;
+    padding: 12px 22px; font-weight: bold;
+}
+QPushButton#primary_button:hover { background-color: #9C8EFF; }
+QPushButton#primary_button:disabled { background-color: #2A2B38; color: #6A6B76; }
+
+/* 结果列表 */
+QListWidget { background-color: #171820; border: 1px solid #20212B; border-radius: 12px; padding: 6px; }
+QListWidget::item { background-color: #20212B; border-radius: 10px; padding: 12px; margin: 4px; }
+QListWidget::item:selected { background-color: #8B7CFF; color: #FFFFFF; }
+
+/* 状态 */
+#status_ok { color: #4CAF50; }
+#badge { background-color: #2A2B38; color: #8B7CFF; border-radius: 8px; padding: 4px 10px; }
+
+/* 海报 */
+#poster { background-color: #2A2B38; border: 1px solid #35364A; border-radius: 14px; }
+#poster_title { font-size: 56px; font-weight: bold; color: #8B7CFF; }
+#poster_hint { font-size: 14px; color: #92939F; }
+
+/* 剧集网格 */
+#episode_scroll { background-color: transparent; border: none; }
+QPushButton#episode_cell, QPushButton#episode_cell_unplayable, QPushButton#episode_cell_missing {
+    border-radius: 10px; padding: 12px 4px; min-width: 56px;
+}
+QPushButton#episode_cell { background-color: #2A2B38; color: #F4F4F7; border: 1px solid #35364A; font-weight: bold; }
+QPushButton#episode_cell:hover { background-color: #35364A; border: 1px solid #8B7CFF; }
+QPushButton#episode_cell:checked { background-color: #8B7CFF; color: #FFFFFF; border: 1px solid #8B7CFF; }
+QPushButton#episode_cell_unplayable { background-color: #20212B; color: #92939F; border: 1px solid #2A2B38; }
+QPushButton#episode_cell_unplayable:checked { background-color: #5A5280; color: #FFFFFF; }
+QPushButton#episode_cell_missing { background-color: #1A1B22; color: #5A5B66; border: 1px dashed #2A2B38; }
+
+/* 播放 */
+#video_widget { background-color: #000000; border-radius: 12px; }
+#video_placeholder { background-color: #000000; color: #6A6B76; font-size: 16px; }
+QPushButton#control_button {
+    background-color: #20212B; color: #F4F4F7; border: 1px solid #35364A;
+    border-radius: 10px; padding: 10px 16px;
+}
+QPushButton#control_button:hover { background-color: #8B7CFF; color: #FFFFFF; }
+QSlider::groove:horizontal { background-color: #2A2B38; height: 6px; border-radius: 3px; }
+QSlider::sub-page:horizontal { background-color: #8B7CFF; border-radius: 3px; }
+QSlider::handle:horizontal { background-color: #8B7CFF; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }

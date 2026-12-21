@@ -1,0 +1,51 @@
+"""集中配置（pydantic-settings）。环境变量前缀 VIDEO_SEARCH_。
+
+外部命令路径均可覆盖：dev 用本机默认，prod 用环境变量注入。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="VIDEO_SEARCH_", env_file=".env",
+        env_file_encoding="utf-8", extra="ignore",
+    )
+
+    data_dir: Path = Field(default=PROJECT_ROOT / "data")
+    db_path: Path = Field(default=PROJECT_ROOT / "data" / "videosearch.db")
+
+    # 搜索：ddgr 必须带 --noua（禁用自动更新 User-Agent）
+    ddgr_path: str = Field(default="ddgr")
+    ddgr_extra_args: str = Field(default="--noua")
+    search_timeout: int = Field(default=30, ge=5)
+    search_max_results: int = Field(default=20, ge=1, le=100)
+    fallback_search_enabled: bool = Field(default=True)
+
+    # 解析
+    ytdlp_path: str = Field(default="yt-dlp")
+    parse_timeout: int = Field(default=60, ge=10)
+    max_parse_workers: int = Field(default=4, ge=1, le=16)
+
+    # 播放
+    mpv_path: str = Field(default="mpv")
+    default_volume: int = Field(default=80, ge=0, le=100)
+    default_speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+    # UI
+    window_width: int = Field(default=1440)
+    window_height: int = Field(default=900)
+
+    def ensure_dirs(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()
+settings.ensure_dirs()
