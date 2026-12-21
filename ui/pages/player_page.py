@@ -1,4 +1,4 @@
-""""视频播放页：视频区 + 右侧剧集列表 + 控制条（MPV 内核）。"""
+"""视频播放页：视频区 + 右侧剧集列表 + 控制条（MPV 内核）。"""
 from __future__ import annotations
 
 import logging
@@ -139,10 +139,13 @@ class PlayerPage(QWidget):
         root.addLayout(body)
 
     def set_work(self, work: Work | None) -> None:
+        if self._work and (work is None or work.title != self._work.title):
+            if self.player.is_running:
+                self._save_progress()
+            self.stop_playback()
         self._work = work
         self.episode_list.clear()
         if not work:
-            self.stop_playback()
             self._show_empty()
             return
         self.title_label.setText(f"播放 · {work.title}")
@@ -310,10 +313,13 @@ class PlayerPage(QWidget):
             position = self.player.time_pos
         if duration is None:
             duration = self.player.duration
-        from database import repository as repo
-        episode_id = repo.get_episode_id(*self._current, self._work.title)
-        if episode_id:
-            repo.save_progress(episode_id, position, duration)
+        try:
+            from database import repository as repo
+            episode_id = repo.get_episode_id(*self._current, self._work.title)
+            if episode_id:
+                repo.save_progress(episode_id, position, duration)
+        except Exception:
+            logger.exception("保存观看进度失败")
 
     def _update_progress(self) -> None:
         if not self.player.is_running:
