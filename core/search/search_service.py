@@ -7,7 +7,9 @@ search_playable：只展示真实可播放的源。逐页搜索 → yt-dlp 验�
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from threading import Event
 from typing import Callable
 from urllib.parse import urlparse
 
@@ -112,7 +114,7 @@ class SearchService:
 
         - 资讯/作品条目不展示、不计数，仅留在 context 供元数据识别。
         - 视频候选先按剧名过滤干扰项，再用 yt-dlp 实际验证可播放性。
-        - 第 1 个变体优先 ddgr，其余/降级用 Bing。
+        - 第 1 个变体并发调用 ddgr 与 Bing，其余变体使用 Bing。
         """
         from core.episodes.episode_service import EpisodeService
         from core.parser.resource_parser import parse_resources_grouped
