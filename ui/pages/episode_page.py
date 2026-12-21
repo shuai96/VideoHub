@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
+    QListWidgetItem, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from core.episodes.episode_service import EpisodeService
@@ -20,6 +20,7 @@ class EpisodePage(QWidget):
         self.setObjectName("episode_page")
         self.state = state
         self.state.work_changed.connect(self.on_work_changed)
+        self._work: Work | None = None
         self._current: dict[int, Episode] = {}
         self._selected: tuple[int, int] | None = None
         self._build_ui()
@@ -35,6 +36,10 @@ class EpisodePage(QWidget):
         self.title_label.setObjectName("page_title")
         header.addWidget(self.title_label)
         header.addStretch(1)
+        self.season_box = QComboBox()
+        self.season_box.setObjectName("season_box")
+        self.season_box.currentIndexChanged.connect(self._on_season_changed)
+        header.addWidget(self.season_box)
         self.completeness_label = QLabel("")
         self.completeness_label.setObjectName("card_subtitle")
         header.addWidget(self.completeness_label)
@@ -76,14 +81,44 @@ class EpisodePage(QWidget):
         root.addLayout(body)
 
     def on_work_changed(self, work: Work | None) -> None:
+        self._work = work
         if work is None:
             self._show_empty()
             return
-        self.title_label.setText(f"{work.title} · 第{work.seasons or 1}季")
-        eps = [e for e in work.sorted_episodes() if e.season == 1]
+        self.title_label.setText(work.title)
+        # 季列表来自真实解析结果，不假定第 1 季。
+        seasons = work.season_numbers()
+        self.season_box.blockSignals(True)
+        self.season_box.clear()
+        for s in seasons:
+            self.season_box.addItem(f"第 {s} 季", s)
+        self.season_box.setVisible(bool(seasons))
+        self.season_box.blockSignals(False)
+        if seasons:
+            self.season_box.setCurrentIndex(0)
+            self._render_season(seasons[0])
+        else:
+            self._current = {}
+            self.completeness_label.setText("尚未解析到剧集")
+            self._clear_grid()
+            self._show_no_resources()
+
+    def _on_season_changed(self, index: int) -> None:
+        if index < 0:
+            return
+        season = self.season_box.itemData(index)
+        if isinstance(season, int):
+            self._render_season(season)
+
+    def _render_season(self, season: int) -> None:
+        work = self._work
+        if work is None:
+            return
+        self.title_label.setText(f"{work.title} · 第{season}季")
+        eps = [e for e in work.sorted_episodes() if e.season == season]
         self._current = {e.number: e for e in eps}
 
-        rep = EpisodeService(work.title).completeness(work, season=1)
+        rep = EpisodeService(work.title).completeness(work, season=season)
         self.completeness_label.setText(
             f"预期 {rep.expected or '?'} 集  |  已找到 {rep.found}  |  缺失 {rep.missing}  |  可播放 {rep.playable}"
         )
@@ -141,10 +176,15 @@ class EpisodePage(QWidget):
     def _show_empty(self) -> None:
         self.title_label.setText("剧集管理")
         self.completeness_label.setText("")
+        self.season_box.blockSignals(True)
+        self.season_box.clear()
+        self.season_box.setVisible(False)
+        self.season_box.blockSignals(False)
         self._clear_grid()
         self.resource_list.clear()
         self.play_btn.setEnabled(False)
         self._current = {}
+        self._work = None
 
     def _show_no_resources(self) -> None:
         self.resource_list.clear()

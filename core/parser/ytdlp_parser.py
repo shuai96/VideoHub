@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
-import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from app.config import settings
+from core.command import run_command
 from core.models import MediaFormat, ParsedResource
 from core.parser.episode_extractor import extract
 from core.search.ddgr_provider import detect_platform
@@ -35,30 +35,27 @@ class YTDLPParser:
 
     def parse(self, url: str, default_season: int | None = None) -> ParsedResource:
         cmd = self._build_command(url)
-        logger.info("yt-dlp 解析：%s", url)
-        try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.timeout,
-                encoding="utf-8", errors="replace",
-            )
-        except subprocess.TimeoutExpired:
-            return ParsedResource(url=url, error=f"解析超时（{self.timeout}s）")
-        except FileNotFoundError:
-            return ParsedResource(url=url, error=f"yt-dlp 未安装：{self.ytdlp_path}")
-
-        if proc.returncode != 0:
-            lines = (proc.stderr or "").strip().splitlines()
-            err = "\n".join(lines[-4:])[:600] if lines else f"返回码 {proc.returncode}"
+        result = run_command(cmd, timeout=self.timeout, label="yt-dlp")
+        if result.error:
+            return ParsedResource(url=url, platform=detect_platform(_host(url)),
+                                  error=result.error)
+        if result.returncode != 0:
+            lines = (result.stderr or "").strip().splitlines()
+            err = "\n".join(lines[-4:])[:600] if lines else f"返回码 {result.returncode}"
             return ParsedResource(url=url, platform=detect_platform(_host(url)), error=err)
 
-        raw = proc.stdout.strip()
+        raw = result.stdout.strip()
         if not raw:
             return ParsedResource(url=url, error="yt-dlp 无输出")
         try:
             info: dict[str, Any] = json.loads(raw)
         except json.JSONDecodeError as exc:
             return ParsedResource(url=url, error=f"JSON 解析失败：{exc}")
-        return self._to_resource(info, url, default_season)
+        resource = self._to_resource(info, url, default_season)
+        logger.info("yt-dlp 结果：%s | S%sE%s | 时长%ds | 格式%d个 | playable=%s",
+                    resource.title[:40], resource.season, resource.episode,
+                    resource.duration, len(resource.formats), resource.playable)
+        return resource
 
     def parse_many(self, urls: list[str], default_season: int | None = None) -> list[ParsedResource]:
         out = []

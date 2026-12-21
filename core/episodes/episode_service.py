@@ -71,6 +71,8 @@ class EpisodeService:
         for res in parsed_resources:
             if not self.is_relevant(res.title) or res.episode is None:
                 continue
+            if res.season is None:
+                logger.debug("资源季号未识别，按第 1 季归并：%s", res.title[:60])
             by_key[(res.season or 1, res.episode)].append(res)
 
         for (season, number), resources in by_key.items():
@@ -78,9 +80,16 @@ class EpisodeService:
             for r in resources:
                 ep.add_resource(r)
             work.add_episode(ep)
+        # 季数只反映真实解析结果，没有剧集时保持 None（不假定为 1）。
+        work.seasons = len(work.season_numbers()) or None
+        logger.info("整合完成：%s | 剧集 %d 集 | 季 %s | 预期集数 %s",
+                    work.title, len(work.episodes), work.season_numbers() or "无",
+                    work.expected_episodes)
         return work
 
-    def completeness(self, work: Work, season: int = 1) -> CompletenessReport:
+    def completeness(self, work: Work, season: int | None = None) -> CompletenessReport:
+        if season is None:
+            season = work.first_season if work.first_season is not None else 1
         eps = [e for e in work.episodes.values() if e.season == season]
         found = len(eps)
         playable = sum(1 for e in eps if e.is_playable)

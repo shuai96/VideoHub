@@ -135,7 +135,7 @@ class PlayerPage(QWidget):
         if is_wayland:
             self.player.wid = None
             self.video_placeholder.setText(
-                "正在启动 MPV 独立播放窗口…\\n"
+                "正在启动 MPV 独立播放窗口…\n"
                 "Wayland 环境下使用独立窗口播放"
             )
         else:

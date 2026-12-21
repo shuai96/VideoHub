@@ -109,14 +109,19 @@ class DetailPage(QWidget):
             parts.append(work.region)
         if work.genre:
             parts.append(" / ".join(work.genre))
-        parts.append(f"电视剧 · 第{work.seasons or 1}季")
+        # 类型与季数只展示真实识别到的信息，不写死「电视剧 · 第1季」。
+        seasons = work.season_numbers()
+        if seasons:
+            parts.append("季：" + "、".join(f"第{s}季" for s in seasons))
+        if not parts:
+            parts.append("元数据未识别")
         self.meta_label.setText("  ·  ".join(parts))
         self.synopsis_label.setText("剧情简介：" + (work.synopsis or "暂无简介"))
 
-        rep = EpisodeService(work.title).completeness(work, season=1)
+        rep = EpisodeService(work.title).completeness(work)
         found = f"已找到 {rep.found} 集" if not rep.expected else f"已找到 {rep.found} / {rep.expected} 集"
         self.completeness_label.setText(
-            f"剧集完整度：{found}  ·  可播放 {rep.playable} 集  ·  缺失 {rep.missing} 集\n"
+            f"剧集完整度（第{rep.season}季）：{found}  ·  可播放 {rep.playable} 集  ·  缺失 {rep.missing} 集\n"
             "（数据来自实际解析结果）"
         )
         platforms = {r.platform.label for e in work.sorted_episodes() for r in e.resources}

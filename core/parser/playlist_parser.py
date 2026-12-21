@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import json
 import logging
-import subprocess
 from typing import Any
 
 from app.config import settings
+from core.command import run_command
 from core.models import ParsedResource
 from core.parser.episode_extractor import extract
 from core.search.ddgr_provider import detect_platform
@@ -27,20 +27,16 @@ class PlaylistParser:
     def parse_playlist(self, url: str, default_season: int | None = None) -> list[ParsedResource]:
         cmd = [self.ytdlp_path, "--dump-json", "--flat-playlist",
                "--no-warnings", "--no-update", url]
-        try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.timeout,
-                encoding="utf-8", errors="replace",
-            )
-        except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
-            logger.warning("合集解析失败：%s", exc)
+        result = run_command(cmd, timeout=self.timeout, label="yt-dlp-playlist")
+        if result.error:
+            logger.warning("合集解析失败：%s", result.error)
             return []
-        if proc.returncode != 0:
-            logger.warning("合集解析返回码 %d", proc.returncode)
+        if result.returncode != 0:
+            logger.warning("合集解析返回码 %s", result.returncode)
             return []
 
         entries = []
-        for line in proc.stdout.strip().splitlines():
+        for line in result.stdout.strip().splitlines():
             line = line.strip()
             if not line:
                 continue
@@ -60,4 +56,5 @@ class PlaylistParser:
                 season=hint.season, episode=hint.episode,
                 playable=False, raw={"id": info.get("id")},
             ))
+        logger.info("合集解析出 %d 个条目（耗时 %.2fs）", len(entries), result.elapsed)
         return entries

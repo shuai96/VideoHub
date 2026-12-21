@@ -6,14 +6,26 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shlex
-import subprocess
 from typing import Any
 
 from app.config import settings
+from core.command import run_command
 from core.models import Platform, ResultCategory, SearchResult
 
 logger = logging.getLogger(__name__)
+
+# 合集特征：通用模式，不针对任何具体剧目写死集数。
+_COLLECTION_RE = re.compile(
+    r"[全共]\s*\d{1,3}\s*集"
+    r"|\d{1,3}\s*集全"
+    r"|全集|合集|完整版"
+    r"|完整第\s*[一二三四五六七八九十百\d]+\s*季"
+    r"|第\s*[一二三四五六七八九十百\d]+\s*季\s*全"
+    r"|播放列表|播单|playlist|season\s*\d+",
+    re.I,
+)
 
 
 class DDGRUnavailableError(RuntimeError):
@@ -50,8 +62,7 @@ def classify_result(title: str, url: str, snippet: str = "") -> tuple[ResultCate
         Platform.BILIBILI, Platform.TENCENT, Platform.IQIYI,
         Platform.YOUTUBE, Platform.YOUKU, Platform.MGTV,
     )
-    collection_words = ("全22集", "全集", "完整第一季", "完整版", "合集", "共22集", "全24集")
-    if video_platform and any(w in text for w in collection_words):
+    if video_platform and _COLLECTION_RE.search(text):
         return ResultCategory.COLLECTION, platform
     if video_platform:
         return ResultCategory.RESOURCE, platform
@@ -76,21 +87,15 @@ class DDGRProvider:
 
     def search(self, query: str) -> list[SearchResult]:
         cmd = self._build_command(query)
-        logger.info("ddgr 搜索：%s", " ".join(shlex.quote(c) for c in cmd))
-        try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.timeout,
-                encoding="utf-8", errors="replace",
-            )
-        except FileNotFoundError as exc:
-            raise DDGRUnavailableError(f"ddgr 未安装：{self.ddgr_path}") from exc
-        except subprocess.TimeoutExpired as exc:
-            raise DDGRUnavailableError(f"ddgr 超时（{self.timeout}s）") from exc
-
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip()[:300]
-            raise DDGRUnavailableError(f"ddgr 返回码 {proc.returncode}：{detail}")
-        return self._parse_output(proc.stdout)
+        result = run_command(cmd, timeout=self.timeout, label="ddgr")
+        if result.error:
+            raise DDGRUnavailableError(result.error)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()[:300]
+            raise DDGRUnavailableError(f"ddgr 返回码 {result.returncode}：{detail}")
+        results = self._parse_output(result.stdout)
+        logger.info("ddgr 解析出 %d 条结果（耗时 %.2fs）", len(results), result.elapsed)
+        return results
 
     def _parse_output(self, raw: str) -> list[SearchResult]:
         raw = raw.strip()

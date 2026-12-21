@@ -16,8 +16,23 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from core.command import log_ipc, spawn
 
 logger = logging.getLogger(__name__)
+
+_CONTROL_COMMANDS = {"loadfile", "seek", "set_property", "cycle", "quit", "playlist-clear"}
+
+
+def _mpv_msg_level() -> str:
+    """mpv 自身日志级别跟随应用日志开关。"""
+    level = logging.getLogger().level
+    if level <= logging.DEBUG:
+        return "debug"
+    if level <= logging.INFO:
+        return "info"
+    if level <= logging.WARNING:
+        return "warn"
+    return "error"
 
 
 class MpvPlayer:
@@ -51,7 +66,7 @@ class MpvPlayer:
         cmd = [
             self.mpv_path, f"--input-ipc-server={self.socket_path}",
             "--force-window=yes", "--keep-open=yes", "--ytdl=yes",
-            f"--log-file={log_path}", "--msg-level=all=info",
+            f"--log-file={log_path}", f"--msg-level=all={_mpv_msg_level()}",
             f"--volume={self._volume}", f"--speed={self._speed}", "--osd-level=1",
         ]
         if self.headless:
@@ -61,22 +76,22 @@ class MpvPlayer:
         if start_time > 0:
             cmd.append(f"--start={start_time}")
         cmd.append(self._input_url(url, use_ytdl))
-        logger.info("启动 mpv：%s", " ".join(cmd[:8]) + " ...")
         logger.info("MPV 详细日志：%s", log_path)
-        try:
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except FileNotFoundError:
-            logger.error("mpv 未安装：%s", self.mpv_path)
+        self.proc = spawn(cmd, label="mpv")
+        if self.proc is None:
+            logger.error("mpv 启动失败：%s", self.mpv_path)
             return False
         for _ in range(50):
             if os.path.exists(self.socket_path):
                 try:
                     self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                     self._sock.connect(self.socket_path)
+                    logger.info("mpv IPC 已连接：%s", self.socket_path)
                     return True
                 except OSError:
                     pass
             time.sleep(0.1)
+        logger.error("mpv IPC 连接超时：%s", self.socket_path)
         return False
 
     def stop(self) -> None:
@@ -108,6 +123,7 @@ class MpvPlayer:
     def _command(self, *args: Any) -> dict[str, Any] | None:
         if not self._sock:
             return None
+        level = logging.INFO if args and args[0] in _CONTROL_COMMANDS else logging.DEBUG
         self._request_id += 1
         rid = self._request_id
         payload = json.dumps({"command": list(args), "request_id": rid}) + "\n"
@@ -126,13 +142,15 @@ class MpvPlayer:
                     except json.JSONDecodeError:
                         continue
                     if msg.get("request_id") == rid:
+                        log_ipc("mpv", args, msg, level)
                         return msg
                 chunk = self._sock.recv(65536).decode("utf-8", errors="replace")
                 if not chunk:
                     break
                 self._buffer += chunk
         except (OSError, socket.timeout) as exc:
-            logger.debug("IPC 命令失败：%s", exc)
+            logger.warning("IPC 命令失败：%s → %s", list(args), exc)
+        log_ipc("mpv", args, "无响应（超时或连接断开）", level)
         return None
 
     def get_property(self, name: str) -> Any:

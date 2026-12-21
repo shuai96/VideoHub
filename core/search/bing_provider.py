@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+import time
 from urllib.parse import quote
 
 import httpx
@@ -32,6 +33,8 @@ class BingProvider:
 
     def search(self, query: str) -> list[SearchResult]:
         url = f"https://www.bing.com/search?q={quote(query)}&count={self.max_results}"
+        logger.info("[bing] 请求：%s（超时 %ss）", url, self.timeout)
+        started = time.monotonic()
         try:
             resp = httpx.get(
                 url, timeout=self.timeout, follow_redirects=True,
@@ -41,8 +44,12 @@ class BingProvider:
         except (httpx.HTTPError, ValueError) as exc:
             # ValueError covers malformed proxy URLs such as socks://...;
             # a search-provider failure must not crash the whole UI.
-            logger.warning("Bing 搜索不可用：%s", exc)
+            logger.warning("[bing] 请求失败（耗时 %.2fs）：%s", time.monotonic() - started, exc)
             return []
+
+        logger.info("[bing] 响应：状态码=%d 耗时=%.2fs 正文=%d字符",
+                    resp.status_code, time.monotonic() - started, len(resp.text))
+        logger.debug("[bing] 响应正文全文：\n%s", resp.text)
 
         results = []
         for m in _ITEM_RE.finditer(resp.text):
@@ -58,4 +65,5 @@ class BingProvider:
             ))
             if len(results) >= self.max_results:
                 break
+        logger.info("[bing] 解析出 %d 条结果", len(results))
         return results

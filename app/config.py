@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     window_width: int = Field(default=1440)
     window_height: int = Field(default=900)
 
+    # 日志：级别开关（CLI --log-level / 环境变量 VIDEO_SEARCH_LOG_LEVEL / 设置页）
+    log_level: str = Field(default="INFO")
+    log_commands: bool = Field(default=True)      # 是否打印每次执行的命令与结果
+    log_output_limit: int = Field(default=2000, ge=0)  # INFO 级别输出截断长度，0=不截断
+    log_file_enabled: bool = Field(default=True)
+    log_file_level: str = Field(default="DEBUG")  # 文件保留全量，便于事后排查
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

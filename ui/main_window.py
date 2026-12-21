@@ -173,6 +173,8 @@ class MainWindow(QMainWindow):
 
         home = HomePage()
         home.search_requested.connect(self._on_home_search)
+        home.navigate_requested.connect(self.navigate)
+        self.home_page = home
         self._add_page("home", home)
 
         self.search_page = SearchPage()
@@ -246,6 +248,13 @@ class MainWindow(QMainWindow):
         query = self._pending_query
         if not query:
             return
+        logger.info("UI 发起搜索：%s", query)
+        try:
+            from database import repository as repo
+            repo.add_search(query)
+            self.home_page.refresh_recent()
+        except Exception:
+            logger.exception("写入搜索历史失败")
         self._search_generation += 1
         generation = self._search_generation
         task = _SearchTask(query, generation)
@@ -256,6 +265,7 @@ class MainWindow(QMainWindow):
     def _on_search_finished(self, generation: int, results: list[SearchResult]) -> None:
         if generation != self._search_generation:
             return
+        logger.info("UI 搜索完成：%d 条结果", len(results))
         self.search_page.on_results(results)
 
     def _on_search_failed(self, generation: int, message: str) -> None:
@@ -310,10 +320,10 @@ class MainWindow(QMainWindow):
 _INSTANCE_KEY = "videosearch_single_instance_7f3a9c"
 
 
-def run_app() -> None:
+def run_app(log_level: str | None = None, log_commands: bool | None = None) -> None:
     from app.bootstrap import bootstrap
 
-    bootstrap()
+    bootstrap(log_level=log_level, log_commands=log_commands)
     app = QApplication(sys.argv)
 
     probe = QLocalSocket()

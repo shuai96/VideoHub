@@ -138,6 +138,15 @@ class Work:
     def sorted_episodes(self) -> list[Episode]:
         return sorted(self.episodes.values(), key=lambda e: (e.season, e.number))
 
+    def season_numbers(self) -> list[int]:
+        """实际解析到的季号，不假定存在第 1 季。"""
+        return sorted({e.season for e in self.episodes.values()})
+
+    @property
+    def first_season(self) -> int | None:
+        numbers = self.season_numbers()
+        return numbers[0] if numbers else None
+
 
 @dataclass
 class CompletenessReport:
