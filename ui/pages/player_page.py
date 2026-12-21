@@ -144,13 +144,15 @@ class PlayerPage(QWidget):
             logger.warning("第%d集没有可交给 MPV 解析的资源", number)
             return
 
+        if self._current and self.player.is_running:
+            self._save_progress()
         if self._fullscreen:
             self._exit_fullscreen()
         self._current = (season, number)
         self._current_url = resource.url
         self.video_placeholder.hide()
         from database import repository as repo
-        episode_id = repo.get_episode_id(season, number)
+        episode_id = repo.get_episode_id(season, number, self._work.title)
         start_time = repo.load_progress(episode_id) if episode_id else 0.0
 
         self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
@@ -159,6 +161,7 @@ class PlayerPage(QWidget):
         if self.player.start(resource.url, start_time=start_time, use_ytdl=True):
             self._progress_timer.start(1000)
             self.play_pause_btn.setText("⏸ 暂停")
+            self.speed_btn.setText(f"{self.player.speed:g}x")
             self.title_label.setText(f"正在播放 · {self._work.title} 第{number:02d}集")
             self._highlight(season, number)
         else:
@@ -276,6 +279,19 @@ class PlayerPage(QWidget):
     def _on_episode_double_clicked(self, item: QListWidgetItem) -> None:
         self.play_episode(*item.data(Qt.UserRole))
 
+    def _save_progress(self, position: float | None = None,
+                       duration: float | None = None) -> None:
+        if not self._current or not self._work:
+            return
+        if position is None:
+            position = self.player.time_pos
+        if duration is None:
+            duration = self.player.duration
+        from database import repository as repo
+        episode_id = repo.get_episode_id(*self._current, self._work.title)
+        if episode_id:
+            repo.save_progress(episode_id, position, duration)
+
     def _update_progress(self) -> None:
         if not self.player.is_running:
             self._progress_timer.stop()
@@ -284,11 +300,7 @@ class PlayerPage(QWidget):
         if dur > 0:
             self.seek_slider.setValue(int(pos / dur * 1000))
             self.time_label.setText(f"{_fmt(pos)} / {_fmt(dur)}")
-        if self._current:
-            from database import repository as repo
-            episode_id = repo.get_episode_id(*self._current)
-            if episode_id:
-                repo.save_progress(episode_id, pos, dur)
+        self._save_progress(pos, dur)
 
     def _show_empty(self) -> None:
         self.title_label.setText("视频播放")
