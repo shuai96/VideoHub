@@ -211,3 +211,16 @@ def load_work(work_title: str):
                 ))
             work.add_episode(ep)
         return work
+
+
+def list_works(limit: int = 200) -> list[dict]:
+    with get_session() as s:
+        rows = s.execute(
+            select(WorkRecord.id, WorkRecord.title, WorkRecord.year, WorkRecord.region)
+            .order_by(WorkRecord.title.asc())
+            .limit(max(1, min(limit, 1000)))
+        ).all()
+    return [
+        {"work_id": row.id, "title": row.title, "year": row.year, "region": row.region}
+        for row in rows
+    ]
