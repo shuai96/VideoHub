@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import Qt, QTimer, Slot
-from PySide6.QtGui import QCursor, QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
     QPushButton, QSlider, QVBoxLayout, QWidget,
@@ -15,79 +15,6 @@ from core.player.mpv_player import MpvPlayer
 from ui.app_state import AppState
 
 logger = logging.getLogger(__name__)
-
-
-class _FullscreenVideoWindow(QWidget):
-    """独立的视频全屏承载窗口，不改变应用主窗口状态。"""
-
-    def __init__(self, page, parent=None) -> None:
-        super().__init__(parent, Qt.Window | Qt.FramelessWindowHint)
-        self.page = page
-        self.setObjectName("fullscreen_video_window")
-        self.setStyleSheet("background-color: #000000;")
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setMouseTracking(True)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        self.controls = QWidget()
-        self.controls.setStyleSheet(
-            "QWidget { background-color: #171820; color: #F4F4F7; }"
-            "QPushButton { background-color: #292a36; border: 0; padding: 9px 14px; border-radius: 7px; }"
-        )
-        row = QHBoxLayout(self.controls)
-        self.prev_button = QPushButton("上一集")
-        self.play_button = QPushButton("暂停")
-        self.next_button = QPushButton("下一集")
-        self.exit_button = QPushButton("退出全屏")
-        self.seek_slider = QSlider(Qt.Horizontal)
-        self.seek_slider.setRange(0, 1000)
-        self.time_label = QLabel("00:00 / 00:00")
-        self.prev_button.clicked.connect(page.play_prev)
-        self.play_button.clicked.connect(page.toggle_pause)
-        self.next_button.clicked.connect(page.play_next)
-        self.exit_button.clicked.connect(page._exit_fullscreen)
-        self.seek_slider.sliderMoved.connect(page._on_seek)
-        for widget in (self.prev_button, self.play_button, self.next_button):
-            row.addWidget(widget)
-        row.addWidget(self.seek_slider, 1)
-        row.addWidget(self.time_label)
-        row.addWidget(self.exit_button)
-        root.addWidget(self.controls)
-        self.controls.hide()
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.timeout.connect(self.controls.hide)
-        self._last_mouse_pos = QCursor.pos()
-        self._mouse_poll_timer = QTimer(self)
-        self._mouse_poll_timer.setInterval(250)
-        self._mouse_poll_timer.timeout.connect(self._poll_mouse)
-        self._mouse_poll_timer.start()
-
-    def keyPressEvent(self, event) -> None:
-        if event.key() in (Qt.Key_Escape, Qt.Key_F11):
-            self.page._exit_fullscreen()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    def mouseDoubleClickEvent(self, event) -> None:
-        self.page._exit_fullscreen()
-        event.accept()
-
-    def show_controls(self) -> None:
-        self.controls.show()
-        self._hide_timer.start(2800)
-
-    def mouseMoveEvent(self, event) -> None:
-        self.show_controls()
-        super().mouseMoveEvent(event)
-
-    def _poll_mouse(self) -> None:
-        pos = QCursor.pos()
-        if pos != self._last_mouse_pos and self.geometry().contains(pos):
-            self.show_controls()
-        self._last_mouse_pos = pos
 
 
 class _VideoSurface(QWidget):
@@ -126,8 +53,6 @@ class PlayerPage(QWidget):
         self._work: Work | None = None
         self._current: tuple[int, int] | None = None
         self._current_url: str | None = None
-        self._fullscreen_window: _FullscreenVideoWindow | None = None
-        self._fullscreen_shortcuts: list[QShortcut] = []
         self._fullscreen = False
         self._auto_advanced_current = False
         self._progress_timer = QTimer(self)
@@ -362,6 +287,7 @@ class PlayerPage(QWidget):
             logger.error("主窗口不支持播放器全屏")
             return
         self._fullscreen = True
+        self.video_widget.fullscreen_active = True
         self.title_label.hide()
         self.episode_panel.hide()
         self.extra_controls_widget.hide()
@@ -371,10 +297,12 @@ class PlayerPage(QWidget):
         self.video_widget.setFocus()
 
     def _exit_fullscreen(self, restart: bool = True) -> None:
+        # restart 参数仅为兼容旧调用保留；全屏切换绝不重启/停止 MPV。
         if not self._fullscreen:
             return
         host = self.window()
         self._fullscreen = False
+        self.video_widget.fullscreen_active = False
         self.title_label.show()
         self.episode_panel.show()
         self.extra_controls_widget.show()
@@ -413,6 +341,7 @@ class PlayerPage(QWidget):
             ("Up", lambda: self._change_volume(5)),
             ("Down", lambda: self._change_volume(-5)),
             ("F", self._toggle_fullscreen),
+            ("F11", self._toggle_fullscreen),
             ("Escape", self._exit_fullscreen),
         ]
         self._shortcuts = []
