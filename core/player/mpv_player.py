@@ -34,7 +34,15 @@ class MpvPlayer:
         self._volume = settings.default_volume
         self._speed = settings.default_speed
 
-    def start(self, url: str, start_time: float = 0.0) -> bool:
+    @staticmethod
+    def _input_url(url: str, use_ytdl: bool) -> str:
+        """让 MPV 的 yt-dlp hook 解析网页，而不是要求调用方提供媒体直链。"""
+        if use_ytdl and not url.startswith("ytdl://"):
+            return f"ytdl://{url}"
+        return url
+
+    def start(self, url: str, start_time: float = 0.0,
+              use_ytdl: bool = False) -> bool:
         self.stop()
         self.socket_path = str(Path(tempfile.gettempdir()) / f"videosearch_mpv_{os.getpid()}.sock")
         if os.path.exists(self.socket_path):
@@ -50,7 +58,7 @@ class MpvPlayer:
             cmd.append(f"--wid={self.wid}")
         if start_time > 0:
             cmd.append(f"--start={start_time}")
-        cmd.append(url)
+        cmd.append(self._input_url(url, use_ytdl))
         logger.info("启动 mpv：%s", " ".join(cmd[:6]) + " ...")
         try:
             self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -174,12 +182,14 @@ class MpvPlayer:
     def toggle_fullscreen(self) -> None:
         self._command("cycle", "fullscreen")
 
-    def load_url(self, url: str, start_time: float = 0.0) -> None:
+    def load_url(self, url: str, start_time: float = 0.0,
+                 use_ytdl: bool = False) -> None:
+        input_url = self._input_url(url, use_ytdl)
         if not self.is_running:
-            self.start(url, start_time)
+            self.start(url, start_time, use_ytdl=use_ytdl)
             return
         self._command("playlist-clear")
-        self._command("loadfile", url, "replace")
+        self._command("loadfile", input_url, "replace")
         if start_time > 0:
             self.set_property("time-pos", start_time)
 
