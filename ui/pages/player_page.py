@@ -127,13 +127,13 @@ class PlayerPage(QWidget):
         controls.addWidget(self.next_btn)
         controls.addWidget(self.speed_btn)
         controls.addWidget(self.fullscreen_btn)
-        controls.addWidget(self.stop_btn)
-        controls.addWidget(self.favorite_btn)
         controls.addStretch(1)
         controls.addWidget(self.time_label)
         left.addLayout(controls)
 
         extra = QHBoxLayout()
+        extra.addWidget(self.stop_btn)
+        extra.addWidget(self.favorite_btn)
         extra.addWidget(QLabel("音量"))
         self.volume_slider = QSlider(Qt.Horizontal)
         self.volume_slider.setRange(0, 100)
@@ -473,6 +473,7 @@ class PlayerPage(QWidget):
         self.seek_slider.setValue(0)
         self._current = None
         self._current_url = None
+        self.favorite_btn.setText("☆ 收藏")
 
     def stop_playback(self) -> None:
         self._progress_timer.stop()
