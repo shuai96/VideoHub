@@ -134,7 +134,22 @@ class MainWindow(QMainWindow):
         self._active_search_task: _SearchTask | None = None
         self._search_pool = QThreadPool(self)
         self._search_pool.setMaxThreadCount(2)
+        self._player_fullscreen = False
         self._build_ui()
+
+    def set_player_fullscreen(self, enabled: bool) -> None:
+        """只切换应用窗口的呈现方式，不重建 MPV 的原生视频窗口。"""
+        if self._player_fullscreen == enabled:
+            return
+        self._player_fullscreen = enabled
+        if enabled:
+            self.sidebar.hide()
+            self.topbar.hide()
+            self.showFullScreen()
+        else:
+            self.showNormal()
+            self.sidebar.show()
+            self.topbar.show()
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -144,6 +159,7 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
 
         sidebar = QWidget()
+        self.sidebar = sidebar
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(220)
         nav_layout = QVBoxLayout(sidebar)
@@ -181,6 +197,7 @@ class MainWindow(QMainWindow):
         right_layout.setSpacing(0)
 
         topbar = QWidget()
+        self.topbar = topbar
         topbar.setObjectName("topbar")
         topbar.setFixedHeight(72)
         top_layout = QHBoxLayout(topbar)
