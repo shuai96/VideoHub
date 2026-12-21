@@ -1,4 +1,4 @@
-"""降级搜索源：Bing HTML（仅 ddgr 不可用时）。"""
+"""降级搜索源：Bing HTML（仅主搜索源无可播放结果时使用）。"""
 from __future__ import annotations
 
 import html
@@ -33,11 +33,15 @@ class BingProvider:
     def search(self, query: str) -> list[SearchResult]:
         url = f"https://www.bing.com/search?q={quote(query)}&count={self.max_results}"
         try:
-            resp = httpx.get(url, timeout=self.timeout, follow_redirects=True,
-                             headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"})
+            resp = httpx.get(
+                url, timeout=self.timeout, follow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"},
+            )
             resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            logger.warning("Bing 搜索失败：%s", exc)
+        except (httpx.HTTPError, ValueError) as exc:
+            # ValueError covers malformed proxy URLs such as socks://...;
+            # a search-provider failure must not crash the whole UI.
+            logger.warning("Bing 搜索不可用：%s", exc)
             return []
 
         results = []
