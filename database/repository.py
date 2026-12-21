@@ -77,13 +77,18 @@ def save_work(work) -> int:
         return row.id
 
 
-def get_episode_id(season: int, number: int) -> int | None:
+def get_episode_id(season: int, number: int, work_title: str | None = None) -> int | None:
+    """按作品、季和集定位记录，避免不同作品的 S1E1 共用观看进度。"""
     with get_session() as s:
-        ep = s.execute(
-            select(EpisodeRecord).where(
-                EpisodeRecord.season == season, EpisodeRecord.number == number
+        query = select(EpisodeRecord).where(
+            EpisodeRecord.season == season,
+            EpisodeRecord.number == number,
+        )
+        if work_title:
+            query = query.join(WorkRecord, EpisodeRecord.work_id == WorkRecord.id).where(
+                WorkRecord.title == work_title
             )
-        ).scalars().first()
+        ep = s.execute(query.order_by(EpisodeRecord.id.desc())).scalars().first()
         return ep.id if ep else None
 
 
