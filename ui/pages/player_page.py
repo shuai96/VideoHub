@@ -70,6 +70,7 @@ class PlayerPage(QWidget):
         self._current: tuple[int, int] | None = None
         self._current_url: str | None = None
         self._fullscreen_window: _FullscreenVideoWindow | None = None
+        self._fullscreen_shortcuts: list[QShortcut] = []
         self._fullscreen = False
         self._auto_advanced_current = False
         self._progress_timer = QTimer(self)
@@ -312,6 +313,11 @@ class PlayerPage(QWidget):
         self.fullscreen_btn.setText("退出全屏")
         self._fullscreen_window.showFullScreen()
         self._fullscreen_window.activateWindow()
+        for sequence in ("Escape", "F11", "F"):
+            shortcut = QShortcut(QKeySequence(sequence), self._fullscreen_window)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self._exit_fullscreen)
+            self._fullscreen_shortcuts.append(shortcut)
         self.video_widget.setFocus()
         if self._current_url:
             self._restart_for_surface(pos, paused, speed)
@@ -323,6 +329,10 @@ class PlayerPage(QWidget):
         self.player.stop()
         window = self._fullscreen_window
         self._fullscreen_window = None
+        for shortcut in self._fullscreen_shortcuts:
+            shortcut.setEnabled(False)
+            shortcut.deleteLater()
+        self._fullscreen_shortcuts.clear()
         self.video_widget.setParent(self)
         self.video_layout.addWidget(self.video_widget)
         self.video_widget.setMinimumSize(640, 360)
