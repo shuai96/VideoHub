@@ -126,6 +126,13 @@ class Work:
     seasons: int | None = None
     expected_episodes: int | None = None
     synopsis: str = ""
+    # 元数据字段独立于播放资源；没有可靠来源时保持空值。
+    poster_url: str = ""
+    backdrop_url: str = ""
+    director: str = ""
+    cast: list[str] = field(default_factory=list)
+    media_type: str = ""
+    metadata_provider: str = ""
     episodes: dict[tuple[int, int], Episode] = field(default_factory=dict)
 
     def add_episode(self, episode: Episode) -> None:
