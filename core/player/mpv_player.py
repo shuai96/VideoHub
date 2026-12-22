@@ -36,6 +36,9 @@ def _mpv_msg_level() -> str:
 
 
 class MpvPlayer:
+    # MPV CLI 通过 IPC 提供进度、暂停、音量、倍速、全屏等应用内控制。
+    supports_controls = True
+
     def __init__(self, mpv_path: str | None = None, wid: int | None = None,
                  headless: bool | None = None) -> None:
         self.mpv_path = mpv_path or settings.mpv_path
