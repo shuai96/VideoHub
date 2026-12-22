@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     crawler_max_pages: int = Field(default=30, ge=1, le=100)
     crawler_timeout: int = Field(default=12, ge=3, le=60)
 
+    # 可选影视元数据 Provider。
+    metadata_enabled: bool = Field(default=True)
+    metadata_timeout: int = Field(default=12, ge=3, le=60)
+
     # 解析：优先 venv 内的 yt-dlp（通常比系统版新，提取器修复更全）
     ytdlp_path: str = Field(default_factory=lambda: (
         str(PROJECT_ROOT / ".venv" / "bin" / "yt-dlp")
