@@ -71,7 +71,8 @@ class EpisodeService:
 
         by_key: dict[tuple[int, int], list[ParsedResource]] = defaultdict(list)
         for res in parsed_resources:
-            if res.episode is None:
+            # 只有 yt-dlp 已确认可播放的资源才能进入作品详情和线路列表。
+            if not res.playable or res.episode is None:
                 continue
             # 合集展开的资源来自已通过剧名筛选的目标页，标题可能不含剧名，
             # 不再二次按标题过滤；普通资源仍过滤干扰项（如"夜行法医"）。
