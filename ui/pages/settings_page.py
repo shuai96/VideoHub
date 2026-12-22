@@ -1,6 +1,8 @@
 """设置页：搜索/解析/播放/数据/系统 五个区域 + 日志级别开关。"""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
+
 import logging
 
 from PySide6.QtWidgets import (
