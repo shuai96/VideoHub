@@ -165,9 +165,11 @@ class SettingsPage(QWidget):
         self.query_llm_check.toggled.connect(self._set_query_llm_enabled)
         layout.addWidget(self.query_llm_check)
         self.query_llm_url = QLineEdit(self._prefs.value("query_llm_base_url", settings.query_llm_base_url))
+        settings.query_llm_base_url = self.query_llm_url.text()
         self.query_llm_url.setPlaceholderText("OpenAI 兼容 API Base URL")
         layout.addWidget(self.query_llm_url)
         self.query_llm_model = QLineEdit(self._prefs.value("query_llm_model", settings.query_llm_model))
+        settings.query_llm_model = self.query_llm_model.text()
         self.query_llm_model.setPlaceholderText("模型名称，例如 gpt-4o-mini")
         layout.addWidget(self.query_llm_model)
         self.query_llm_key = QLineEdit()
@@ -191,15 +193,22 @@ class SettingsPage(QWidget):
         layout.addWidget(self.crawler_check)
         self.crawler_limit = QSpinBox()
         self.crawler_limit.setRange(1, 100)
-        self.crawler_limit.setValue(settings.crawler_max_pages)
+        self.crawler_limit.setValue(self._prefs.value(
+            "crawler_max_pages", settings.crawler_max_pages, type=int
+        ))
+        settings.crawler_max_pages = self.crawler_limit.value()
         self.crawler_limit.setSuffix(" 个页面 / 次搜索")
-        self.crawler_limit.valueChanged.connect(lambda value: setattr(settings, "crawler_max_pages", value))
+        self.crawler_limit.valueChanged.connect(self._set_crawler_limit)
         layout.addWidget(self.crawler_limit)
         return card
 
     def _set_query_llm_enabled(self, enabled: bool) -> None:
         settings.query_llm_enabled = bool(enabled)
         self._prefs.setValue("query_llm_enabled", bool(enabled))
+
+    def _set_crawler_limit(self, limit: int) -> None:
+        settings.crawler_max_pages = int(limit)
+        self._prefs.setValue("crawler_max_pages", int(limit))
 
     def _set_crawler_enabled(self, enabled: bool) -> None:
         settings.crawler_enabled = bool(enabled)
