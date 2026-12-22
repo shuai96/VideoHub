@@ -1,4 +1,4 @@
-"""搜索服务：ddgr 主源 + Bing 降级，去重与混合排序。
+"""搜索服务：ddgr、Bing、Google 与可选百度并发检索，去重与混合排序。
 
 search_playable：只展示真实可播放的源。逐页搜索 → yt-dlp 验证 →
 无可播放源则翻页继续，直到找到或探测满上限（默认 300 条视频候选，
@@ -142,7 +142,7 @@ class SearchService:
                         results_cb: Callable[[list[SearchResult]], None] | None = None,
                         validation_progress_cb: Callable[[int, int, int], None] | None = None
                         ) -> PlayableSearchOutcome:
-        """只返回真实可播放的源；找不到就换查询变体循环，直到找到或探满上限。
+        """只返回真实可播放的源；多搜索源并发检索，逐页验证后推送。
 
         - 资讯/作品条目不展示、不计数，仅留在 context 供元数据识别。
         - 视频候选先按剧名过滤干扰项，再用 yt-dlp 实际验证可播放性。
