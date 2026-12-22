@@ -93,9 +93,12 @@ class PlayerChain:
 
 def create_player() -> PlayerChain:
     """Windows: libmpv → libVLC → 系统默认；Linux: libmpv → libVLC → MPV IPC → 系统默认。"""
-    backends: list[Any] = [LibMpvPlayer(), VLCPlayer()]
+    backends: list[Any] = [LibMpvPlayer()]
     if sys.platform.startswith("linux"):
-        backends.append(MpvPlayer())
+        # Wayland/XWayland 环境优先保留已有 MPV IPC 路径；libVLC 放在其后。
+        backends.extend([MpvPlayer(), VLCPlayer()])
+    else:
+        backends.append(VLCPlayer())
     backends.append(SystemDefaultPlayer())
     logger.info("播放器候选后端：%s", ", ".join(type(item).__name__ for item in backends))
     return PlayerChain(backends)
