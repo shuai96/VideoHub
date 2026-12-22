@@ -92,11 +92,19 @@ def test_search_playable_keeps_searching_after_first_playable_result(monkeypatch
     service.ddgr = ddgr
     service.bing = bing
 
-    def fake_parse(urls):
-        return {
-            url: [ParsedResource(url=url, title="小大夫", episode=i + 1, playable=True)]
-            for i, url in enumerate(urls)
-        }
+    def fake_parse(urls, default_season=None, max_workers=None,
+                   progress_cb=None, result_cb=None):
+        grouped = {}
+        for i, url in enumerate(urls):
+            entries = [ParsedResource(
+                url=url, title="小大夫", episode=i + 1, playable=True
+            )]
+            grouped[url] = entries
+            if result_cb:
+                result_cb(url, entries)
+            if progress_cb:
+                progress_cb(i + 1, len(urls))
+        return grouped
 
     monkeypatch.setattr(resource_parser, "parse_resources_grouped", fake_parse)
 
