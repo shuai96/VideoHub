@@ -2,9 +2,9 @@ name: tests
 
 on:
   push:
-    branches: [main, "fix/ui-click-focus"]
+    branches: [main, "fix/ui-click-focus", "VideoHub-V2"]
   pull_request:
-    branches: [main]
+    branches: [main, "VideoHub-V2"]
 
 jobs:
   pytest:
