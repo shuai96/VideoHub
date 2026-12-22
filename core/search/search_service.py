@@ -162,7 +162,10 @@ class SearchService:
                     search_query, len(plan.variants), plan.prompt_version)
         svc = EpisodeService(search_query)
         outcome = PlayableSearchOutcome()
-        variants = [item.query for item in plan.variants] or self._query_variants(search_query)
+        # 默认规则模式保留经过既有测试的高召回查询模板；LLM 启用时使用模型生成的结构化变体。
+        variants = ([item.query for item in plan.variants]
+                    if settings.query_llm_enabled and plan.variants
+                    else self._query_variants(search_query))
 
         # 对所有通用查询变体做有限并发扇出，避免逐个等待搜索源超时。
         # 不对视频站点写死 site: 过滤；每个变体同时询问 ddgr 与 Bing。
