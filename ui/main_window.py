@@ -320,6 +320,8 @@ class MainWindow(QMainWindow):
             logger.exception("写入搜索历史失败")
         if self._active_search_task is not None:
             self._active_search_task.cancel()
+        # 新搜索开始时废弃尚未完成的旧详情任务，避免旧结果覆盖新查询。
+        self._detail_generation += 1
         self._search_generation += 1
         generation = self._search_generation
         self.navigate("detail")
