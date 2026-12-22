@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import logging
+import locale
+import sys
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,9 @@ class LibMpvPlayer:
         try:
             import mpv
 
+            # python-mpv 官方 PyQt 示例要求 Qt 初始化后将 LC_NUMERIC 设为 C，
+            # 避免区域数字格式影响 libmpv 的数值解析。
+            locale.setlocale(locale.LC_NUMERIC, "C")
             options: dict[str, Any] = {
                 "ytdl": bool(use_ytdl),
                 "keep_open": True,
@@ -38,6 +43,10 @@ class LibMpvPlayer:
             }
             if self.wid:
                 options["wid"] = str(int(self.wid))
+                if sys.platform.startswith("linux"):
+                    # Ubuntu Wayland 下使用 XWayland X11 视频输出，与旧 IPC 后端保持一致。
+                    options["vo"] = "x11"
+                    options["hwdec"] = "no"
             self._player = mpv.MPV(**options)
             self._closed = False
             self.load_url(url, start_time=start_time, use_ytdl=use_ytdl)
