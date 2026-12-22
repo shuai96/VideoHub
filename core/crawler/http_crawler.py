@@ -167,11 +167,14 @@ class HTTPCrawler:
                     robots.parse(response.text.splitlines())
                     self._robots[origin] = robots
                 else:
-                    # robots 文件不存在时不代表允许访问所有路径；
-                    # 对 401/403 等明确拒绝响应采取 fail-closed。
-                    self._robots[origin] = None if response.status_code in (401, 403) else RobotFileParser()
-                    if response.status_code not in (401, 403):
-                        self._robots[origin].parse([])
+                    # 只有明确的 404/410 才视为未发布 robots 文件；
+                    # 401/403/5xx 等状态采取 fail-closed，避免误采集。
+                    if response.status_code in (404, 410):
+                        parser = RobotFileParser()
+                        parser.parse([])
+                        self._robots[origin] = parser
+                    else:
+                        self._robots[origin] = None
             except httpx.HTTPError:
                 logger.info("robots.txt 不可读取，跳过采集：%s", origin)
                 self._robots[origin] = None
