@@ -86,25 +86,35 @@ class SearchService:
         if search_query != query:
             logger.info("搜索查询净化：%r → %r", query, search_query)
         raw_results: list[SearchResult] = []
-        if not self.force_fallback:
+        if not self.force_fallback and settings.ddgr_enabled:
             try:
                 raw_results = self.ddgr.search(search_query)
                 logger.info("ddgr 返回 %d 条候选结果", len(raw_results))
             except DDGRUnavailableError as exc:
-                logger.warning("ddgr 不可用，切换降级源：%s", exc)
+                logger.warning("ddgr 不可用，继续使用其他搜索源：%s", exc)
 
-        # 保留全部维度（作品/资源/合集/资讯）：作品条目供元数据与预期集数识别，
-        # 视频页面供解析播放。是否降级只看「有没有视频页面候选」。
+        # 各 Provider 独立失败；某个源超时不应阻止其他来源返回结果。
         results = self.deduplicate(raw_results)
-        if not self.filter_playable(results) and settings.fallback_search_enabled:
+        fallback_results: list[SearchResult] = []
+        if settings.fallback_search_enabled and settings.bing_enabled:
             try:
-                fallback = self.bing.search(search_query)
-                google_results = self.google.search(search_query)
-                logger.info("Bing 返回 %d 条、Google 返回 %d 条候选结果",
-                            len(fallback), len(google_results))
-                results = self.deduplicate(results + fallback + google_results)
+                fallback_results = self.bing.search(search_query)
             except Exception:
-                logger.exception("Bing 降级搜索失败")
+                logger.exception("Bing 搜索失败")
+        google_results: list[SearchResult] = []
+        if settings.google_enabled:
+            try:
+                google_results = self.google.search(search_query)
+            except Exception:
+                logger.exception("Google 搜索失败")
+        if settings.baidu_enabled and self.baidu.is_configured:
+            try:
+                fallback_results.extend(self.baidu.search(search_query))
+            except Exception:
+                logger.exception("百度千帆搜索失败")
+        logger.info("其他搜索源返回：Bing/百度 %d 条，Google %d 条",
+                    len(fallback_results), len(google_results))
+        results = self.deduplicate(results + fallback_results + google_results)
 
         video_count = len(self.filter_playable(results))
         logger.info("搜索结果：%d 条（其中视频页面 %d 条）", len(results), video_count)
@@ -170,12 +180,13 @@ class SearchService:
         # 对所有通用查询变体做有限并发扇出，避免逐个等待搜索源超时。
         # 不对视频站点写死 site: 过滤；每个变体同时询问 ddgr 与 Bing。
         providers = []
-        if not self.force_fallback:
+        if not self.force_fallback and settings.ddgr_enabled:
             providers.append(("ddgr", self.ddgr))
-        if settings.fallback_search_enabled:
+        if settings.fallback_search_enabled and settings.bing_enabled:
             providers.append(("Bing", self.bing))
-        providers.append(("Google", self.google))
-        if self.baidu.is_configured:
+        if settings.google_enabled:
+            providers.append(("Google", self.google))
+        if settings.baidu_enabled and self.baidu.is_configured:
             providers.append(("百度", self.baidu))
 
         tasks = [
