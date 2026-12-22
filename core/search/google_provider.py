@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import re
 from html.parser import HTMLParser
+from html import unescape
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -21,6 +22,26 @@ _VIDEO_HINT_RE = re.compile(
     re.I,
 )
 _COLLECTION_HINT_RE = re.compile(r"全集|合集|播放列表|playlist|完整剧集", re.I)
+
+_JS_RETRY_MARKERS = ("/httpservice/retry/enablejs",)
+_CONSENT_MARKERS = ("consent.google.", "before you continue")
+_CAPTCHA_MARKERS = ("unusual traffic", "recaptcha", "/sorry/")
+
+
+def _classify_google_page(html: str) -> str:
+    """识别 Google HTTP 200 响应中的过渡页、限制页和未知页面。"""
+    sample = html[:50000].lower()
+    if any(marker in sample for marker in _CONSENT_MARKERS):
+        return "consent"
+    if any(marker in sample for marker in _CAPTCHA_MARKERS):
+        return "captcha"
+    if (
+        any(marker in sample for marker in _JS_RETRY_MARKERS)
+        or ("<noscript" in sample and "http-equiv" in sample
+            and "refresh" in sample)
+    ):
+        return "javascript_required"
+    return "search_results_or_unknown"
 
 
 class _GoogleResultParser(HTMLParser):
@@ -52,7 +73,7 @@ class _GoogleResultParser(HTMLParser):
         if tag == "h3" and self._title_depth:
             self._title_depth -= 1
             if self._title_depth == 0:
-                title = "".join(self._title_parts).strip()
+                title = unescape("".join(self._title_parts)).strip()
                 if title and self._current_href:
                     self.results.append((self._current_href, title))
                 self._title_parts = []
@@ -78,7 +99,7 @@ def _unwrap_google_url(raw_url: str) -> str:
 
 
 class GoogleProvider:
-    """Google 网页搜索。网页结构或反爬策略变化时会返回空结果，不影响其他源。"""
+    """Google 网页搜索；无法识别的响应明确降级，不影响其他搜索源。"""
 
     def __init__(self, timeout: int | None = None, max_results: int | None = None) -> None:
         self.timeout = timeout or settings.search_timeout
@@ -107,6 +128,15 @@ class GoogleProvider:
             logger.warning("[google] 搜索请求失败：%s", exc)
             return []
 
+        page_type = _classify_google_page(response.text)
+        if page_type != "search_results_or_unknown":
+            logger.warning(
+                "[google] 搜索未执行：页面类型=%s HTTP=%d 正文=%d字符；"
+                "跳过该响应并继续使用其他 Provider",
+                page_type, response.status_code, len(response.text),
+            )
+            return []
+
         parser = _GoogleResultParser()
         try:
             parser.feed(response.text)
@@ -114,21 +144,15 @@ class GoogleProvider:
             logger.exception("[google] HTML 解析失败")
             return []
 
-        # Google 有时返回 HTTP 200 的 consent/异常页面；记录页面特征，
-        # 避免把“请求成功”误判为“搜索结果成功”。
         if not parser.results:
-            page_lower = response.text[:20000].lower()
-            page_type = (
-                "consent" if "consent.google" in page_lower or "before you continue" in page_lower
-                else "captcha" if "unusual traffic" in page_lower or "recaptcha" in page_lower
-                else "markup_changed"
-            )
             logger.warning(
-                "[google] HTTP %d 但未提取到 h3 结果：页面类型=%s 正文=%d字符 标题标签=%d",
-                response.status_code, page_type, len(response.text),
+                "[google] HTTP %d 但未提取到 h3 结果：页面类型=markup_changed "
+                "正文=%d字符 标题标签=%d",
+                response.status_code, len(response.text),
                 response.text.lower().count("<h3"),
             )
             logger.debug("[google] 响应 HTML 前 3000 字符：%s", response.text[:3000])
+            return []
 
         results: list[SearchResult] = []
         seen: set[str] = set()
@@ -145,8 +169,6 @@ class GoogleProvider:
             seen.add(url)
 
             category, platform = classify_result(title, url)
-            # Google 的普通网页结果不一定能被平台域名表识别。
-            # 将明显的视频/剧集页面先作为候选，最终仍由 yt-dlp 验证。
             if category == ResultCategory.INFO and _VIDEO_HINT_RE.search(f"{title} {parsed.path}"):
                 category = (
                     ResultCategory.COLLECTION
