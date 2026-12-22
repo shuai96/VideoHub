@@ -15,8 +15,6 @@ logger = logging.getLogger(__name__)
 
 # 功能入口 → 导航 key（真实页面跳转，不是占位文案）
 _FEATURE_ENTRIES = [
-    ("电视剧搜索", "search"),
-    ("剧集管理", "episodes"),
     ("影视库", "library"),
 ]
 
@@ -154,10 +152,19 @@ class HomePage(QWidget):
         self._fill_recent()
         self.recent_layout.addStretch(1)
 
-    def _recent_searches(self) -> list[str]:
+    def _recent_watches(self) -> list[dict]:
+        """读取真实观看进度；首页不使用虚构影视条目填充。"""
         try:
             from database import repository as repo
-            return repo.recent_searches(5)
+            return repo.list_watch_history(5)
         except Exception:
-            logger.exception("读取最近搜索失败")
+            logger.exception("读取最近观看记录失败")
             return []
+
+
+def _fmt(seconds: float) -> str:
+    """将秒数格式化为人类可读的播放位置。"""
+    value = max(0, int(seconds or 0))
+    hours, remainder = divmod(value, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
