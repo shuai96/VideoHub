@@ -79,8 +79,8 @@ def test_episode_page_renders_real_season(qapp):
     assert page.grid.count() == 2
 
 
-def test_home_page_recent_searches_come_from_database(qapp):
-    """首页最近搜索必须与数据库真实记录一致，而不是写死的剧名。"""
+def test_home_page_continue_watching_comes_from_database(qapp):
+    """首页继续观看必须来自真实观看进度，而不是写死的剧名。"""
     from PySide6.QtWidgets import QLabel, QPushButton
     from database import repository as repo
     from database.models import init_db
@@ -88,14 +88,15 @@ def test_home_page_recent_searches_come_from_database(qapp):
 
     init_db()
     page = HomePage()
-    recent = repo.recent_searches(5)
+    recent = repo.list_watch_history(5)
     buttons = [b.text() for b in page.recent_card.findChildren(QPushButton)]
     if recent:
-        assert buttons == recent
+        assert len(buttons) == len(recent)
+        assert all(row["title"] in label for row, label in zip(recent, buttons))
     else:
         assert buttons == []
         labels = [l.text() for l in page.recent_card.findChildren(QLabel)]
-        assert "暂无搜索记录" in labels
+        assert "暂无观看记录" in labels
 
 
 def test_home_page_source_has_no_title_whitelist():
