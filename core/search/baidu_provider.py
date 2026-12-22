@@ -4,7 +4,7 @@ import logging
 import httpx
 from app.config import settings
 from app.secrets import get_baidu_api_key
-from core.models import SearchResult
+from core.models import ResultCategory, SearchResult
 from core.search.ddgr_provider import classify_result, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,8 @@ class BaiduProvider:
             seen.add(url)
             snippet = str(item.get("snippet") or item.get("content") or "")
             category, platform = classify_result(title, url, snippet)
+            if item.get("type") == "video":
+                category = ResultCategory.RESOURCE
             results.append(SearchResult(title=title, url=url, snippet=snippet,
                 source="baidu", category=category, platform=platform, raw=item))
             if len(results) >= self.max_results:
