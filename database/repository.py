@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
+import logging
 
 from sqlalchemy import select
 
+logger = logging.getLogger(__name__)
+
 from database.models import (
     EpisodeRecord, FavoriteRecord, ResourceRecord, SearchRecord, WatchProgress,
-    WorkRecord, get_session,
+    WorkRecord, MetadataRecord, get_session,
 )
 
 
@@ -75,6 +79,30 @@ def save_work(work) -> int:
                     ))
         s.commit()
         return row.id
+
+
+def save_metadata(work_id: int, work) -> None:
+    """持久化作品元数据扩展字段；媒体直链和 API 凭据不会进入此表。"""
+    payload = {
+        "original_title": work.original_title,
+        "poster_url": work.poster_url,
+        "backdrop_url": work.backdrop_url,
+        "director": work.director,
+        "cast": work.cast,
+        "media_type": work.media_type,
+        "metadata_provider": work.metadata_provider,
+    }
+    with get_session() as s:
+        row = s.execute(
+            select(MetadataRecord).where(MetadataRecord.work_id == work_id)
+        ).scalar_one_or_none()
+        if row is None:
+            row = MetadataRecord(work_id=work_id)
+            s.add(row)
+        row.provider = work.metadata_provider or "unknown"
+        row.payload = json.dumps(payload, ensure_ascii=False)
+        row.updated_at = _now()
+        s.commit()
 
 
 def get_episode_id(season: int, number: int, work_title: str | None = None) -> int | None:
@@ -191,6 +219,21 @@ def load_work(work_title: str):
             title=row.title, year=row.year, region=row.region,
             expected_episodes=row.expected_episodes, synopsis=row.synopsis or "",
         )
+        metadata_row = s.execute(
+            select(MetadataRecord).where(MetadataRecord.work_id == row.id)
+        ).scalar_one_or_none()
+        if metadata_row:
+            try:
+                metadata = json.loads(metadata_row.payload or "{}")
+                work.original_title = metadata.get("original_title", "")
+                work.poster_url = metadata.get("poster_url", "")
+                work.backdrop_url = metadata.get("backdrop_url", "")
+                work.director = metadata.get("director", "")
+                work.cast = metadata.get("cast", [])
+                work.media_type = metadata.get("media_type", "")
+                work.metadata_provider = metadata.get("metadata_provider", metadata_row.provider)
+            except (ValueError, TypeError):
+                logger.exception("读取作品元数据失败：%s", work_title)
         episodes = s.execute(
             select(EpisodeRecord).where(EpisodeRecord.work_id == row.id)
             .order_by(EpisodeRecord.season, EpisodeRecord.number)
