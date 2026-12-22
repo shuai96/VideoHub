@@ -1,7 +1,7 @@
 """设置页：搜索/解析/播放/数据/系统 五个区域 + 日志级别开关。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSettings
 
 import logging
 
@@ -66,6 +66,7 @@ class SettingsPage(QWidget):
             layout.addWidget(d)
             root.addWidget(card)
 
+        root.addWidget(self._build_provider_card())
         root.addWidget(self._build_baidu_card())
         root.addWidget(self._build_query_planner_card())
         root.addWidget(self._build_metadata_card())
@@ -73,6 +74,30 @@ class SettingsPage(QWidget):
         root.addStretch(1)
 
 
+    def _build_provider_card(self) -> QFrame:
+        """搜索源独立开关；单个 Provider 失败不影响其他来源。"""
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        title = QLabel("搜索源管理")
+        title.setObjectName("section_title")
+        layout.addWidget(title)
+        self._prefs = QSettings("VideoHub", "VideoHub")
+        self.provider_checks = {}
+        for key, label in (("ddgr_enabled", "ddgr"), ("bing_enabled", "Bing"),
+                           ("google_enabled", "Google"), ("baidu_enabled", "百度千帆（需配置 Key）")):
+            check = QCheckBox(label)
+            enabled = self._prefs.value(f"providers/{key}", getattr(settings, key), type=bool)
+            setattr(settings, key, enabled)
+            check.setChecked(enabled)
+            check.toggled.connect(lambda value, k=key: self._set_provider_enabled(k, value))
+            layout.addWidget(check)
+            self.provider_checks[key] = check
+        return card
+
+    def _set_provider_enabled(self, key: str, enabled: bool) -> None:
+        setattr(settings, key, bool(enabled))
+        self._prefs.setValue(f"providers/{key}", bool(enabled))
     def _build_baidu_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("card")
@@ -133,13 +158,16 @@ class SettingsPage(QWidget):
         title.setObjectName("section_title")
         layout.addWidget(title)
         self.query_llm_check = QCheckBox("启用 LLM Query Planner（未配置时自动使用规则模式）")
-        self.query_llm_check.setChecked(settings.query_llm_enabled)
-        self.query_llm_check.toggled.connect(lambda value: setattr(settings, "query_llm_enabled", value))
+        self.query_llm_check.setChecked(self._prefs.value(
+            "query_llm_enabled", settings.query_llm_enabled, type=bool
+        ))
+        settings.query_llm_enabled = self.query_llm_check.isChecked()
+        self.query_llm_check.toggled.connect(self._set_query_llm_enabled)
         layout.addWidget(self.query_llm_check)
-        self.query_llm_url = QLineEdit(settings.query_llm_base_url)
+        self.query_llm_url = QLineEdit(self._prefs.value("query_llm_base_url", settings.query_llm_base_url))
         self.query_llm_url.setPlaceholderText("OpenAI 兼容 API Base URL")
         layout.addWidget(self.query_llm_url)
-        self.query_llm_model = QLineEdit(settings.query_llm_model)
+        self.query_llm_model = QLineEdit(self._prefs.value("query_llm_model", settings.query_llm_model))
         self.query_llm_model.setPlaceholderText("模型名称，例如 gpt-4o-mini")
         layout.addWidget(self.query_llm_model)
         self.query_llm_key = QLineEdit()
@@ -155,8 +183,11 @@ class SettingsPage(QWidget):
         self.query_llm_status.setWordWrap(True)
         layout.addWidget(self.query_llm_status)
         self.crawler_check = QCheckBox("启用合规静态页面采集（遵守 robots.txt 和域名访问限制）")
-        self.crawler_check.setChecked(settings.crawler_enabled)
-        self.crawler_check.toggled.connect(lambda value: setattr(settings, "crawler_enabled", value))
+        self.crawler_check.setChecked(self._prefs.value(
+            "crawler_enabled", settings.crawler_enabled, type=bool
+        ))
+        settings.crawler_enabled = self.crawler_check.isChecked()
+        self.crawler_check.toggled.connect(self._set_crawler_enabled)
         layout.addWidget(self.crawler_check)
         self.crawler_limit = QSpinBox()
         self.crawler_limit.setRange(1, 100)
@@ -166,6 +197,14 @@ class SettingsPage(QWidget):
         layout.addWidget(self.crawler_limit)
         return card
 
+    def _set_query_llm_enabled(self, enabled: bool) -> None:
+        settings.query_llm_enabled = bool(enabled)
+        self._prefs.setValue("query_llm_enabled", bool(enabled))
+
+    def _set_crawler_enabled(self, enabled: bool) -> None:
+        settings.crawler_enabled = bool(enabled)
+        self._prefs.setValue("crawler_enabled", bool(enabled))
+
     def _save_query_planner(self) -> None:
         """保存模型地址、模型名和凭据；日志中不打印密钥。"""
         try:
@@ -174,6 +213,8 @@ class SettingsPage(QWidget):
                 raise ValueError("API Base URL 必须使用 HTTPS（本机回环地址除外）")
             settings.query_llm_base_url = base_url
             settings.query_llm_model = self.query_llm_model.text().strip() or "gpt-4o-mini"
+            self._prefs.setValue("query_llm_base_url", settings.query_llm_base_url)
+            self._prefs.setValue("query_llm_model", settings.query_llm_model)
             set_query_llm_api_key(self.query_llm_key.text())
             self.query_llm_key.clear()
             self.query_llm_status.setText("模型设置已保存；下一次搜索生效，密钥已交由系统密钥环保管。")
