@@ -49,3 +49,12 @@ def test_player_factory_includes_vlc_as_fallback(monkeypatch):
     assert [type(x).__name__ for x in chain._backends] == [
         "LibMpvPlayer", "VLCPlayer", "SystemDefaultPlayer"
     ]
+
+
+def test_linux_factory_prefers_mpv_ipc_before_vlc(monkeypatch):
+    import core.player.factory as factory
+    monkeypatch.setattr(factory.sys, "platform", "linux")
+    chain = factory.create_player()
+    assert [type(x).__name__ for x in chain._backends] == [
+        "LibMpvPlayer", "MpvPlayer", "VLCPlayer", "SystemDefaultPlayer"
+    ]
