@@ -11,6 +11,7 @@ import httpx
 from app.config import settings
 from core.models import ResultCategory, SearchResult
 from core.search.ddgr_provider import classify_result, normalize_url
+from core.network.proxy import normalize_proxy_environment
 
 logger = logging.getLogger(__name__)
 _ENDPOINT = "https://www.google.com/search"
@@ -73,6 +74,7 @@ class GoogleProvider:
         self.max_results = max_results or settings.search_max_results
 
     def search(self, query: str) -> list[SearchResult]:
+        normalize_proxy_environment()
         params = {"q": query, "num": str(min(self.max_results, 20)), "hl": "zh-CN"}
         try:
             response = httpx.get(
