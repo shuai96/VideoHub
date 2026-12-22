@@ -40,7 +40,7 @@ class SettingsPage(QWidget):
         root.addWidget(title)
 
         sections = [
-            ("搜索设置", f"搜索引擎：ddgr（主源）+ Bing（降级）\n超时：{settings.search_timeout}s  ·  结果数量：{settings.search_max_results}"),
+            ("搜索设置", f"搜索引擎：ddgr + Bing + 百度千帆（配置 Key 后启用）\n超时：{settings.search_timeout}s  ·  结果数量：{settings.search_max_results}"),
             ("视频解析", f"yt-dlp：{settings.ytdlp_path}\n解析超时：{settings.parse_timeout}s  ·  并发：{settings.max_parse_workers}"),
             ("播放设置", f"MPV：{settings.mpv_path}\n默认音量：{settings.default_volume}  ·  播放速度：{settings.default_speed}x"),
             ("数据管理", f"数据库：{settings.db_path}\n搜索历史、观看历史、收藏记录均存于本地 SQLite"),
