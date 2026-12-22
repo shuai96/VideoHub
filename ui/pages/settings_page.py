@@ -4,12 +4,13 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QScrollArea,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
     QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from app.bootstrap import LOG_LEVEL_CHOICES, current_level_name, set_log_level
 from app.config import settings
+from app.secrets import get_baidu_api_key, set_baidu_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +60,61 @@ class SettingsPage(QWidget):
             layout.addWidget(d)
             root.addWidget(card)
 
+        root.addWidget(self._build_baidu_card())
         root.addWidget(self._build_log_card())
         root.addStretch(1)
+
+
+    def _build_baidu_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        layout.setSpacing(10)
+
+        title = QLabel("百度搜索（千帆 API）")
+        title.setObjectName("section_title")
+        layout.addWidget(title)
+
+        desc = QLabel("填写百度千帆 API Key。密钥通过系统密钥环保存，不写入项目配置文件或 Git。留空并保存可清除密钥。")
+        desc.setObjectName("card_subtitle")
+        desc.setWordWrap(True)
+        layout.addWidget(desc)
+
+        row = QHBoxLayout()
+        self.baidu_key_input = QLineEdit()
+        self.baidu_key_input.setObjectName("baidu_api_key_input")
+        self.baidu_key_input.setEchoMode(QLineEdit.Password)
+        self.baidu_key_input.setPlaceholderText("百度千帆 API Key")
+        self.baidu_key_input.setText(get_baidu_api_key())
+        row.addWidget(self.baidu_key_input, 1)
+
+        save_btn = QPushButton("保存密钥")
+        save_btn.setObjectName("baidu_api_key_save")
+        save_btn.clicked.connect(self._save_baidu_key)
+        row.addWidget(save_btn)
+        layout.addLayout(row)
+
+        self.baidu_key_status = QLabel(
+            "已配置：搜索时启用百度" if self.baidu_key_input.text().strip()
+            else "未配置：百度搜索暂不参与，其他搜索源不受影响"
+        )
+        self.baidu_key_status.setObjectName("card_subtitle")
+        self.baidu_key_status.setWordWrap(True)
+        layout.addWidget(self.baidu_key_status)
+        return card
+
+    def _save_baidu_key(self) -> None:
+        try:
+            set_baidu_api_key(self.baidu_key_input.text())
+            configured = bool(self.baidu_key_input.text().strip())
+            self.baidu_key_status.setText(
+                "密钥已保存，下一次搜索将启用百度。" if configured
+                else "密钥已清除，百度搜索暂不参与。"
+            )
+            logger.info("百度千帆 API Key 已更新（密钥内容不记录日志）")
+        except Exception as exc:
+            self.baidu_key_status.setText(f"保存失败：系统密钥环不可用（{exc}）")
+            logger.exception("保存百度 API Key 失败")
 
     def _build_log_card(self) -> QFrame:
         card = QFrame()
