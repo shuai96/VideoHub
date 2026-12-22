@@ -49,8 +49,10 @@ def save_work(work) -> int:
             s.add(row)
             s.flush()
         else:
-            row.expected_episodes = work.expected_episodes
+            row.expected_episodes = work.expected_episodes or row.expected_episodes
             row.year = work.year or row.year
+            row.region = work.region or row.region
+            row.synopsis = work.synopsis or row.synopsis
 
         for ep in work.sorted_episodes():
             ep_row = s.execute(
