@@ -54,12 +54,35 @@ class VLCPlayer:
     def _on_end(self, _event) -> None:
         self._ended = True
 
+
+    @staticmethod
+    def _resolve_media_url(url: str) -> str:
+        """通过 yt-dlp 解析公开页面媒体地址；不绕过 DRM/登录/付费访问控制。"""
+        try:
+            import yt_dlp
+        except ImportError as exc:
+            raise RuntimeError("VLC 播放网页资源需要安装 yt-dlp") from exc
+        options = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "skip_download": True,
+            "format": "best",
+        }
+        with yt_dlp.YoutubeDL(options) as extractor:
+            info = extractor.extract_info(url, download=False)
+        media_url = info.get("url") if isinstance(info, dict) else None
+        if not media_url:
+            raise RuntimeError("yt-dlp 未能解析出 VLC 可用的媒体地址")
+        return str(media_url)
+
     def load_url(self, url: str, start_time: float = 0.0,
                  use_ytdl: bool = False) -> None:
         if self._player is None:
             raise RuntimeError("libVLC 尚未启动")
         self._ended = False
-        self._media = self._instance.media_new(url)
+        media_url = self._resolve_media_url(url) if use_ytdl else url
+        self._media = self._instance.media_new(media_url)
         self._player.set_media(self._media)
         result = self._player.play()
         if result == -1:
