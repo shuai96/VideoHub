@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+
+import httpx
 import re
 from difflib import SequenceMatcher
 
@@ -67,7 +69,7 @@ class MetadataService:
             ]
             work.metadata_provider = "tmdb"
             logger.info("TMDb 元数据匹配成功：title=%r score=%.2f", work.title, similarity)
-        except (KeyError, TypeError, ValueError):
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
             logger.exception("TMDb 元数据格式异常：%s", work.title)
         return work
 
