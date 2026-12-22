@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     # 搜索：ddgr 必须带 --noua（禁用自动更新 User-Agent）
     ddgr_path: str = Field(default="ddgr")
     ddgr_extra_args: str = Field(default="--noua")
+    ddgr_enabled: bool = Field(default=True)
+    bing_enabled: bool = Field(default=True)
+    google_enabled: bool = Field(default=True)
+    baidu_enabled: bool = Field(default=True)
     search_timeout: int = Field(default=30, ge=5)
     search_max_results: int = Field(default=20, ge=1, le=100)
     fallback_search_enabled: bool = Field(default=True)
