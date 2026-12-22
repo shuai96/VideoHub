@@ -89,8 +89,10 @@ def test_search_playable_keeps_searching_after_first_playable_result(monkeypatch
     service = SearchService()
     ddgr = FakeProvider("ddgr")
     bing = FakeProvider("bing")
+    google = FakeProvider("google")
     service.ddgr = ddgr
     service.bing = bing
+    service.google = google
 
     def fake_parse(urls, default_season=None, max_workers=None,
                    progress_cb=None, result_cb=None):
@@ -113,4 +115,5 @@ def test_search_playable_keeps_searching_after_first_playable_result(monkeypatch
     expected_queries = SearchService._query_variants("小大夫")
     assert sorted(ddgr.calls) == sorted(expected_queries)
     assert sorted(bing.calls) == sorted(expected_queries)
-    assert len(outcome.playable) == len(expected_queries) * 2
+    assert sorted(google.calls) == sorted(expected_queries)
+    assert len(outcome.playable) == len(expected_queries) * 3
