@@ -50,3 +50,22 @@ def test_player_chain_exposes_external_fallback_capabilities():
     chain = PlayerChain([external])
     assert chain.supports_controls is False
     assert external.supports_controls is False
+
+
+
+def test_mpv_cli_backend_declares_embedded_controls():
+    from core.player.mpv_player import MpvPlayer
+
+    assert MpvPlayer.supports_controls is True
+
+
+def test_player_chain_handles_backend_without_capability_attribute():
+    from core.player.factory import PlayerChain
+
+    class LegacyBackend:
+        def start(self, *args, **kwargs): return True
+        def stop(self): pass
+
+    chain = PlayerChain([LegacyBackend()])
+    assert chain.start("https://example.com/video")
+    assert chain.supports_controls is False
