@@ -222,7 +222,6 @@ class SearchService:
             # 可选静态爬虫只采集搜索 Provider 已发现的公开页面，不主动扩散。
             if settings.crawler_enabled and unique_results:
                 try:
-                    import asyncio
                     from core.crawler.http_crawler import HTTPCrawler
 
                     crawl_targets = [
