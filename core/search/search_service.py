@@ -194,6 +194,10 @@ class SearchService:
             for variant in variants
             for name, provider in providers
         ]
+        # 每轮搜索重置 Google 熔断状态；一旦收到过渡页/限制页，
+        # 后续排队中的 Google 变体直接跳过，避免重复请求同一异常页面。
+        if settings.google_enabled and hasattr(self.google, "begin_search_batch"):
+            self.google.begin_search_batch()
         raw: list[SearchResult] = []
         if tasks:
             async def collect_provider_results() -> None:
@@ -206,6 +210,15 @@ class SearchService:
                     if cancel_event and cancel_event.is_set():
                         return
                     async with semaphore:
+                        if not getattr(provider, "is_available", True):
+                            logger.info("%s 本轮不可用，跳过查询：%s", name, variant)
+                            completed += 1
+                            if progress_cb:
+                                progress_cb(
+                                    f"全网检索中：已完成 {completed}/{len(tasks)} 个搜索请求，"
+                                    f"累计收集 {len(raw)} 条线索"
+                                )
+                            return
                         try:
                             found = await asyncio.to_thread(provider.search, variant)
                             raw.extend(found)
