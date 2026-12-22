@@ -22,6 +22,12 @@ cd ~/Projects/VideoHub
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/ -q
 ```
 
+## 项目设计文档
+
+- [功能兼容与验收标准](README_FEATURES.md)：产品页面、搜索、爬虫、资源验证、播放、个人中心的功能要求。
+- [技术栈、架构与设计](README_TECHNICAL.md)：Python、PySide6、搜索引擎、Query Planner、爬虫、播放器和跨平台工程方案。
+
+
 ## 播放器功能
 
 - 播放器全屏通过切换主窗口显示状态实现，MPV 进程和原生视频窗口保持不变；支持双击、F / F11、Esc。
