@@ -48,3 +48,28 @@ def set_query_llm_api_key(value: str) -> None:
             raise
         return
     keyring.set_password(_SERVICE, _QUERY_LLM_ACCOUNT, value)
+
+
+_TMDB_ACCOUNT = "tmdb-read-access-token"
+
+
+def get_tmdb_access_token() -> str:
+    """读取 TMDb Read Access Token，不在日志中暴露凭据。"""
+    try:
+        return (keyring.get_password(_SERVICE, _TMDB_ACCOUNT) or "").strip()
+    except KeyringError:
+        return ""
+
+
+def set_tmdb_access_token(value: str) -> None:
+    """保存或清除 TMDb Read Access Token。"""
+    value = value.strip()
+    if not value:
+        try:
+            keyring.delete_password(_SERVICE, _TMDB_ACCOUNT)
+        except keyring.errors.PasswordDeleteError:
+            pass
+        except KeyringError:
+            raise
+        return
+    keyring.set_password(_SERVICE, _TMDB_ACCOUNT, value)
