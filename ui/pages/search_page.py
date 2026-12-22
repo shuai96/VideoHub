@@ -54,7 +54,7 @@ class SearchPage(QWidget):
         root.addWidget(self.validation_progress)
 
         self.results = QListWidget()
-        self.results.itemDoubleClicked.connect(self._on_item_double_clicked)
+        self.results.itemClicked.connect(self._on_item_clicked)
         root.addWidget(self.results)
 
     def _on_search_clicked(self) -> None:
@@ -118,7 +118,7 @@ class SearchPage(QWidget):
         if count:
             self.status.setText(
                 f"搜索完成：共验证 {examined if examined is not None else count} 个页面，"
-                f"找到 {count} 个可播放资源；双击结果查看详情。"
+                f"找到 {count} 个可播放资源；单击结果查看详情。"
             )
         else:
             self.status.setText(
@@ -130,7 +130,7 @@ class SearchPage(QWidget):
         self.validation_progress.hide()
         self.status.setText(f"搜索失败：{message}")
 
-    def _on_item_double_clicked(self, item: QListWidgetItem) -> None:
+    def _on_item_clicked(self, item: QListWidgetItem) -> None:
         row = self.results.row(item)
         if 0 <= row < len(self._results_data):
             self.open_detail_requested.emit(self._results_data[row])
