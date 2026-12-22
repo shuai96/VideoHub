@@ -9,10 +9,10 @@ class FakeResponse:
     def json(self):
         return {
             "references": [
-                {"title": "示例剧 第1集", "url": "https://www.bilibili.com/video/BV123",
+                {"title": "示例剧 第1集", "url": "https://video.example.org/watch/123",
                  "snippet": "完整视频", "type": "video"},
                 {"title": "无效项", "url": "javascript:void(0)"},
-                {"title": "重复链接", "url": "https://www.bilibili.com/video/BV123"},
+                {"title": "重复链接", "url": "https://video.example.org/watch/123"},
             ]
         }
 
