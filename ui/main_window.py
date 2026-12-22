@@ -109,8 +109,16 @@ class _DetailTask(QRunnable):
                 parsed = parse_resources([r.url for r in targets])
             work = service.build_work(self.results, parsed)
             try:
+                from app.config import settings
+                if settings.metadata_enabled:
+                    from core.metadata.metadata_service import MetadataService
+                    work = MetadataService().enrich(work)
+            except Exception:
+                logger.exception("影视元数据补充失败，继续使用搜索结果构建详情")
+            try:
                 from database import repository as repo
-                repo.save_work(work)
+                work_id = repo.save_work(work)
+                repo.save_metadata(work_id, work)
             except Exception:
                 logger.exception("后台保存影视作品与剧集失败")
             self.signals.finished.emit(self.generation, work)
