@@ -71,7 +71,8 @@ def evaluate_search(
         len(playable_ids or set()) / total if total else 0.0
     )
     duplicate_rate = (
-        1.0 - len(unique_resource_ids or set()) / total if total else 0.0
+        1.0 - len(unique_resource_ids) / total
+        if total and unique_resource_ids is not None else 0.0
     )
     coverage = None
     if expected_episodes and expected_episodes > 0 and found_episodes is not None:
