@@ -25,10 +25,13 @@ def test_save_restore_history_and_favorites(monkeypatch):
             playable=True,
         )
         episode = Episode(season=1, number=1, title="Pilot", resources=[resource])
-        work = Work(title="Example Show", year=2024, expected_episodes=1)
+        work = Work(title="Example Show", year=2024, expected_episodes=1,
+                    original_title="Original Example", poster_url="https://image.example/poster.jpg",
+                    director="Director", cast=["Actor A", "Actor B"], metadata_provider="tmdb")
         work.add_episode(episode)
 
-        repo.save_work(work)
+        work_id = repo.save_work(work)
+        repo.save_metadata(work_id, work)
         episode_id = repo.get_episode_id(1, 1, "Example Show")
         assert episode_id is not None
         repo.save_progress(episode_id, 321.0, 1800.0)
@@ -46,6 +49,10 @@ def test_save_restore_history_and_favorites(monkeypatch):
         assert restored is not None
         assert restored.episodes[(1, 1)].is_playable
         assert restored.episodes[(1, 1)].resources[0].url == resource.url
+        assert restored.original_title == "Original Example"
+        assert restored.poster_url == "https://image.example/poster.jpg"
+        assert restored.director == "Director"
+        assert restored.cast == ["Actor A", "Actor B"]
 
         assert repo.set_favorite("Example Show", False)
         assert not repo.is_favorite("Example Show")
