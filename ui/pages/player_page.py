@@ -512,11 +512,12 @@ class PlayerPage(QWidget):
                     self._fullscreen_window.seek_slider.setValue(progress)
                 self._fullscreen_window.time_label.setText(f"{_fmt(pos)} / {_fmt(dur)}")
                 self._fullscreen_window.play_button.setText("播放" if self.player.paused else "暂停")
-            if (self.auto_next_check.isChecked() and not self._auto_advanced_current
-                    and pos >= dur - 1.5):
-                self._auto_advanced_current = True
-                self.play_next()
-                return
+        # 只有后端明确报告 EOF 才自动连播；缓冲、seek 到片尾和网络抖动不触发。
+        if (self.auto_next_check.isChecked() and not self._auto_advanced_current
+                and self.player.ended):
+            self._auto_advanced_current = True
+            self.play_next()
+            return
         self._save_progress(pos, dur)
 
     def _retry_current(self) -> None:
