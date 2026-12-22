@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from app.bootstrap import LOG_LEVEL_CHOICES, current_level_name, set_log_level
 from app.config import settings
-from app.secrets import (get_baidu_api_key, set_baidu_api_key, get_query_llm_api_key, set_query_llm_api_key)
+from app.secrets import (get_baidu_api_key, set_baidu_api_key, get_query_llm_api_key, set_query_llm_api_key,\n                         get_tmdb_access_token, set_tmdb_access_token)
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ class SettingsPage(QWidget):
 
         root.addWidget(self._build_baidu_card())
         root.addWidget(self._build_query_planner_card())
+        root.addWidget(self._build_metadata_card())
         root.addWidget(self._build_log_card())
         root.addStretch(1)
 
@@ -176,6 +177,36 @@ class SettingsPage(QWidget):
         except Exception as exc:
             self.query_llm_status.setText(f"保存失败：{exc}")
             logger.exception("保存 Query Planner 配置失败")
+    def _build_metadata_card(self) -> QFrame:
+        """配置 TMDb 元数据读取凭据。"""
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        title = QLabel("影视元数据（TMDb）")
+        title.setObjectName("section_title")
+        layout.addWidget(title)
+        desc = QLabel("配置 TMDb Read Access Token 后，可补充原名、年份、海报、导演、演员和简介。元数据与播放资源分开存储。")
+        desc.setObjectName("card_subtitle")
+        desc.setWordWrap(True)
+        layout.addWidget(desc)
+        self.tmdb_token_input = QLineEdit()
+        self.tmdb_token_input.setEchoMode(QLineEdit.Password)
+        self.tmdb_token_input.setPlaceholderText("TMDb Read Access Token")
+        self.tmdb_token_input.setText(get_tmdb_access_token())
+        layout.addWidget(self.tmdb_token_input)
+        save = QPushButton("保存 TMDb 凭据")
+        save.setObjectName("control_button")
+        save.clicked.connect(self._save_tmdb_token)
+        layout.addWidget(save, alignment=Qt.AlignLeft)
+        return card
+
+    def _save_tmdb_token(self) -> None:
+        try:
+            set_tmdb_access_token(self.tmdb_token_input.text())
+            self.tmdb_token_input.clear()
+            logger.info("TMDb 凭据已更新（不记录 Token）")
+        except Exception:
+            logger.exception("保存 TMDb Token 失败")
     def _build_log_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("card")
