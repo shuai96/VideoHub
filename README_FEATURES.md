@@ -35,7 +35,7 @@ VideoHub 是 Windows / Linux 桌面影视发现、资源检索、剧集整理和
 
 ## 4. 播放页 · 核心体验
 ### 播放
-- MPV / libmpv 为主内核；VLC 为可选备用；系统默认播放器为最终外部降级。
+- 当前后端链：MPV / libmpv 优先；Linux 在 libmpv 不可用时回退 MPV CLI；最终调用系统默认应用。VLC/libVLC 已列入评估，但尚未接入播放器工厂。
 - Windows 与 Linux 采用平台适配器；UI 和业务层不直接调用 OS 专属 API。
 - 播放器不可用时给出依赖检测和安装指引。
 
