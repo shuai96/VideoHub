@@ -7,7 +7,7 @@ search_playable：只展示真实可播放的源。逐页搜索 → yt-dlp 验�
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import asyncio
 from dataclasses import dataclass, field
 from threading import Event
 from typing import Callable
@@ -185,34 +185,37 @@ class SearchService:
         ]
         raw: list[SearchResult] = []
         if tasks:
-            with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as executor:
-                futures = {
-                    executor.submit(provider.search, variant): (variant, name)
-                    for variant, name, provider in tasks
-                    if not (cancel_event and cancel_event.is_set())
-                }
+            async def collect_provider_results() -> None:
+                """TaskGroup 并发扇出；单个 Provider 失败不会取消其他请求。"""
+                semaphore = asyncio.Semaphore(8)
                 completed = 0
-                for future in as_completed(futures):
-                    variant, name = futures[future]
-                    completed += 1
-                    if cancel_event and cancel_event.is_set():
-                        logger.info("搜索任务已取消，停止收集新结果")
-                        continue
-                    try:
-                        found = future.result()
-                        raw.extend(found)
-                        logger.info("%s「%s」返回 %d 条（%d/%d）",
-                                    name, variant, len(found), completed, len(futures))
-                    except DDGRUnavailableError as exc:
-                        logger.warning("ddgr 不可用：%s", exc)
-                    except Exception:
-                        logger.exception("%s 搜索失败：%s", name, variant)
-                    if progress_cb:
-                        progress_cb(
-                            f"全网检索中：已完成 {completed}/{len(futures)} 个搜索请求，"
-                            f"累计收集 {len(raw)} 条线索"
-                        )
 
+                async def run_one(variant: str, name: str, provider) -> None:
+                    nonlocal completed
+                    if cancel_event and cancel_event.is_set():
+                        return
+                    async with semaphore:
+                        try:
+                            found = await asyncio.to_thread(provider.search, variant)
+                            raw.extend(found)
+                            logger.info("%s「%s」返回 %d 条", name, variant, len(found))
+                        except DDGRUnavailableError as exc:
+                            logger.warning("ddgr 不可用：%s", exc)
+                        except Exception:
+                            logger.exception("%s 搜索失败：%s", name, variant)
+                        finally:
+                            completed += 1
+                            if progress_cb:
+                                progress_cb(
+                                    f"全网检索中：已完成 {completed}/{len(tasks)} 个搜索请求，"
+                                    f"累计收集 {len(raw)} 条线索"
+                                )
+
+                async with asyncio.TaskGroup() as group:
+                    for variant, name, provider in tasks:
+                        group.create_task(run_one(variant, name, provider))
+
+            asyncio.run(collect_provider_results())
         if not (cancel_event and cancel_event.is_set()):
             unique_results = self.deduplicate(raw)
 
