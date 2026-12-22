@@ -6,6 +6,7 @@ from app.config import settings
 from app.secrets import get_baidu_api_key
 from core.models import ResultCategory, SearchResult
 from core.search.ddgr_provider import classify_result, normalize_url
+from core.network.proxy import normalize_proxy_environment
 
 logger = logging.getLogger(__name__)
 _ENDPOINT = "https://qianfan.baidubce.com/v2/ai_search/web_search"
@@ -22,6 +23,7 @@ class BaiduProvider:
         return bool((self._api_key if self._api_key is not None else get_baidu_api_key()).strip())
 
     def search(self, query: str) -> list[SearchResult]:
+        normalize_proxy_environment()
         api_key = (self._api_key if self._api_key is not None else get_baidu_api_key()).strip()
         if not api_key:
             return []
