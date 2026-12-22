@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import httpx
 from urllib.parse import urlparse
 
 from core.crawler.http_crawler import PageMetadata, HTTPCrawler, _safe_url
@@ -52,6 +53,11 @@ class PlaywrightCrawler:
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("只允许 HTTP(S) 页面 URL")
         await self._static_guard._assert_public_host(parsed.hostname)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        # 动态采集同样执行 robots 检查；不把静态采集的拒绝结果作为浏览器重试理由。
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            if not await self._static_guard._allowed_by_robots(client, origin, url):
+                return PageMetadata(url=url, error="robots.txt disallow")
         origin_host = parsed.hostname.lower()
         context = await browser.new_context(
             user_agent="VideoHub/0.1 (+public metadata crawler)",
