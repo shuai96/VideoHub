@@ -12,9 +12,9 @@
 | HTTP | httpx | 同步/异步 HTTP 客户端 |
 | 并发 | asyncio TaskGroup、Semaphore、QThreadPool | I/O 并发和 UI 任务隔离 |
 | HTML | selectolax 或 BeautifulSoup | 静态 HTML 解析 |
-| 动态网页 | Playwright 或 Crawl4AI（可选 extra） | 必要时浏览器自动化 |
+| 动态网页 | Playwright + Chromium（可选依赖） | 静态页面无有效元数据时按需回退，限制同源请求并遵守 robots |
 | 媒体解析 | yt-dlp | 公开页面媒体/播放列表解析 |
-| 播放 | MPV/libmpv 主后端；Linux 可回退 MPV CLI/IPC；最终 OS 默认播放器 | 跨平台播放；VLC/libVLC 尚未实现 |
+| 播放 | libmpv → libVLC → Linux MPV CLI/IPC → OS 默认应用 | Windows/Linux 多后端降级播放 |
 | 数据库 | SQLite + SQLAlchemy 2.x + Alembic | 作品、季、集、资源、进度、收藏 |
 | 缓存 | SQLite TTL / 内存缓存 | 搜索、元数据、robots 和页面缓存 |
 | 测试 | pytest、pytest-qt、respx | 单元、HTTP 和 UI 测试 |
@@ -129,7 +129,7 @@ VLC/libVLC 目前仅为后续评估选项，尚未实现，也不属于当前播
 - UI：pytest-qt / offscreen 验证导航、取消搜索、进度和状态渲染。
 - 播放器契约：本地测试媒体验证 play/pause/seek/end；不依赖第三方站点。
 - 当前 CI：Ubuntu 24.04 + Windows，Python 3.12 / 3.13 / 3.14；执行依赖安装、compileall 和 pytest。最新 VideoHub-V2 HEAD 的六个矩阵任务均已通过。
-- 当前 CI 尚未执行 Ruff、mypy，也没有运行真实 MPV/libmpv 播放验收；这些项目不能标记为 CI 已覆盖。
+- 当前 CI 尚未执行 Ruff、mypy，也没有运行真实 MPV/libmpv/VLC 播放验收；动态 Chromium 页面采集也未在 CI 中启动真实浏览器。
 - 真实系统播放、全屏、线路切换、自动连播及 Windows DLL 加载必须在目标机器单独记录验收结果。
 
 ## 10. 开源项目借鉴边界
@@ -148,7 +148,7 @@ VLC/libVLC 目前仅为后续评估选项，尚未实现，也不属于当前播
 3. 接入 Prompt 规则模式和可选 LLM Adapter。
 4. 接入合规 HTTP crawler、robots、SSRF 和缓存。
 5. 元数据 Provider 与详情 UI。
-6. Player Protocol、MPV 跨平台适配和 OS fallback；VLC/libVLC 作为后续可选工作。
+6. Player Protocol、libmpv/libVLC/MPV CLI 跨平台适配和 OS fallback；真实播放验收覆盖各后端。
 7. 首页发现、分类、个人中心和数据库迁移。
 8. Windows/Linux CI、打包和真实播放验收。
 
