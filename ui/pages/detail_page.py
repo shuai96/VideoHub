@@ -134,9 +134,16 @@ class DetailPage(QWidget):
             f"剧集完整度（第{rep.season}季）：{found}  ·  可播放 {rep.playable} 集  ·  缺失 {rep.missing} 集\n"
             "（数据来自实际解析结果）"
         )
-        platforms = {r.platform.label for e in work.sorted_episodes() for r in e.resources}
+        source_counts: dict[str, int] = {}
+        for episode in work.sorted_episodes():
+            for resource in episode.resources:
+                source_counts[resource.platform.label] = source_counts.get(resource.platform.label, 0) + 1
+        source_summary = "、".join(
+            f"{name} × {count}" for name, count in sorted(source_counts.items())
+        )
         self.source_label.setText(
-            "已识别平台：" + "、".join(sorted(platforms)) if platforms else "尚未解析到资源来源"
+            f"已验证线路 {sum(source_counts.values())} 条：" + source_summary
+            if source_counts else "尚未验证到可播放线路"
         )
         self.view_btn.setEnabled(any(ep.is_playable for ep in work.sorted_episodes()))
         self.lookup_progress.hide()
