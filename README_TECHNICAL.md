@@ -106,7 +106,7 @@ Work
 
 当前代码实际播放器回退链：
 1. Windows：libmpv → libVLC → 系统默认应用。
-2. Linux：libmpv → libVLC → MPV CLI/IPC → 系统默认应用。
+2. Linux：libmpv → MPV CLI/IPC → libVLC → 系统默认应用（优先保证 Wayland/XWayland 下既有 MPV 路径）。
 3. libVLC 通过可选 python-vlc 绑定加载；系统必须另行安装 VLC/libVLC 运行库。Linux 嵌入使用 X11 窗口句柄，Wayland 下依赖 XWayland。
 4. Playwright 动态采集通过可选 Chromium，在静态页面没有提取到有效元数据时作为二级回退；只处理搜索已发现的公开 URL，并执行 robots 与同源请求限制。
 
