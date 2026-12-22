@@ -58,3 +58,23 @@ def test_linux_factory_prefers_mpv_ipc_before_vlc(monkeypatch):
     assert [type(x).__name__ for x in chain._backends] == [
         "LibMpvPlayer", "MpvPlayer", "VLCPlayer", "SystemDefaultPlayer"
     ]
+
+
+def test_vlc_resolves_webpage_with_ytdlp(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from core.player.vlc_player import VLCPlayer
+
+    class Extractor:
+        def __init__(self, options): self.options = options
+        def __enter__(self): return self
+        def __exit__(self, *_args): pass
+        def extract_info(self, url, download=False):
+            assert url == "https://example.test/watch"
+            assert download is False
+            return {"url": "https://cdn.example.test/video.m3u8"}
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=Extractor))
+    assert VLCPlayer._resolve_media_url("https://example.test/watch") == (
+        "https://cdn.example.test/video.m3u8"
+    )
