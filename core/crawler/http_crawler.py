@@ -46,6 +46,7 @@ class _MetadataParser(HTMLParser):
         self.meta: dict[str, str] = {}
         self.canonical = ""
         self.json_ld: list[str] = []
+        self.in_json_ld = False
 
     def handle_starttag(self, tag: str, attrs) -> None:
         values = {str(k).lower(): str(v or "") for k, v in attrs}
@@ -59,15 +60,20 @@ class _MetadataParser(HTMLParser):
         elif tag.lower() == "link" and "canonical" in values.get("rel", "").lower():
             self.canonical = values.get("href", "")
         elif tag.lower() == "script" and values.get("type", "").lower() == "application/ld+json":
+            self.in_json_ld = True
             self.json_ld.append("")
 
     def handle_endtag(self, tag: str) -> None:
         if tag.lower() == "title":
             self.in_title = False
+        elif tag.lower() == "script" and self.in_json_ld:
+            self.in_json_ld = False
 
     def handle_data(self, data: str) -> None:
         if self.in_title and data.strip():
             self.title_parts.append(data.strip())
+        if self.in_json_ld and self.json_ld:
+            self.json_ld[-1] += data
 
 
 class HTTPCrawler:
