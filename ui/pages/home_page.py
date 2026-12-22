@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal, QObject, QRunnable, QThreadPool
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
@@ -19,6 +19,34 @@ _FEATURE_ENTRIES = [
 ]
 
 
+
+
+class _DiscoverySignals(QObject):
+    finished = Signal(int, str, object, object)
+
+
+class _DiscoveryTask(QRunnable):
+    """后台读取真实热门/最新目录，不在 UI 线程发起 HTTP 请求。"""
+
+    def __init__(self, generation: int, category: str) -> None:
+        super().__init__()
+        self.generation = generation
+        self.category = category
+        self.signals = _DiscoverySignals()
+
+    def run(self) -> None:
+        try:
+            from core.metadata.tmdb_provider import TMDbProvider
+
+            provider = TMDbProvider()
+            popular = provider.discover(self.category, latest=False, limit=6)
+            latest = provider.discover(self.category, latest=True, limit=6)
+            self.signals.finished.emit(self.generation, self.category, popular, latest)
+        except Exception:
+            logger.exception("读取首页影视发现数据失败")
+            self.signals.finished.emit(self.generation, self.category, [], [])
+
+
 class HomePage(QWidget):
     search_requested = Signal(str)
     navigate_requested = Signal(str)
@@ -27,9 +55,14 @@ class HomePage(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("home_page")
+        self._discovery_pool = QThreadPool(self)
+        self._discovery_pool.setMaxThreadCount(1)
+        self._discovery_generation = 0
+        self._active_discovery_task = None
         self._build_ui()
         # 探测放到事件循环里执行，避免阻塞窗口构造。
         QTimer.singleShot(0, self.refresh_status)
+        QTimer.singleShot(0, lambda: self.refresh_discovery("all"))
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -60,6 +93,7 @@ class HomePage(QWidget):
         cards_row.addWidget(self.recent_card)
         cards_row.addWidget(self._make_feature_card())
         root.addLayout(cards_row)
+        root.addWidget(self._make_discovery_card())
 
         status_row = QHBoxLayout()
         self.status = QLabel("正在检测搜索 / 解析 / 播放工具链…")
@@ -123,6 +157,97 @@ class HomePage(QWidget):
         layout.addStretch(1)
         card.setMinimumHeight(220)
         return card
+
+    def _make_discovery_card(self) -> QFrame:
+        """首页热门、最新和分类入口；没有元数据来源时显示明确空状态。"""
+        card = QFrame()
+        card.setObjectName("card")
+        root = QVBoxLayout(card)
+        header = QHBoxLayout()
+        title = QLabel("影视发现")
+        title.setObjectName("section_title")
+        header.addWidget(title)
+        header.addStretch(1)
+        self.discovery_status = QLabel("正在读取影视目录…")
+        self.discovery_status.setObjectName("card_subtitle")
+        header.addWidget(self.discovery_status)
+        root.addLayout(header)
+
+        categories = QHBoxLayout()
+        for label, key in (("全部", "all"), ("电影", "movie"), ("电视剧", "series"),
+                           ("动漫", "anime"), ("综艺", "variety")):
+            button = QPushButton(label)
+            button.setObjectName("control_button")
+            button.clicked.connect(lambda checked=False, value=key: self.refresh_discovery(value))
+            categories.addWidget(button)
+        categories.addStretch(1)
+        root.addLayout(categories)
+
+        columns = QHBoxLayout()
+        popular_box = QVBoxLayout()
+        latest_box = QVBoxLayout()
+        popular_title = QLabel("热门推荐")
+        popular_title.setObjectName("section_title")
+        latest_title = QLabel("最新影视")
+        latest_title.setObjectName("section_title")
+        popular_box.addWidget(popular_title)
+        latest_box.addWidget(latest_title)
+        self.popular_layout = popular_box
+        self.latest_layout = latest_box
+        columns.addLayout(popular_box, 1)
+        columns.addLayout(latest_box, 1)
+        root.addLayout(columns)
+        return card
+
+    def refresh_discovery(self, category: str = "all") -> None:
+        """异步加载 TMDb 目录；无凭据时保持真实空状态。"""
+        self._discovery_generation += 1
+        task = _DiscoveryTask(self._discovery_generation, category)
+        task.signals.finished.connect(self._on_discovery_finished)
+        self._active_discovery_task = task
+        self.discovery_status.setText("正在加载热门和最新影视…")
+        self._discovery_pool.start(task)
+
+    def _on_discovery_finished(self, generation: int, category: str,
+                               popular: list, latest: list) -> None:
+        if generation != self._discovery_generation:
+            return
+        self._clear_layout(self.popular_layout)
+        self._clear_layout(self.latest_layout)
+        if not popular and not latest:
+            self.discovery_status.setText("请在设置中配置 TMDb Token；未配置时不展示虚构数据。")
+            return
+        self.discovery_status.setText(f"目录来源：TMDb · 分类：{category}")
+        self._render_discovery_items(self.popular_layout, popular)
+        self._render_discovery_items(self.latest_layout, latest)
+
+    @staticmethod
+    def _clear_layout(layout) -> None:
+        while layout.count() > 1:
+            item = layout.takeAt(1)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+
+    def _render_discovery_items(self, layout, items: list[dict]) -> None:
+        if not items:
+            empty = QLabel("暂无可展示内容")
+            empty.setObjectName("card_subtitle")
+            layout.addWidget(empty)
+            return
+        for item in items[:6]:
+            title = str(item.get("title") or "").strip()
+            year = str(item.get("year") or "")
+            if not title:
+                continue
+            button = QPushButton(f"{title}  {year}".strip())
+            button.setObjectName("nav_container")
+            button.setToolTip("搜索并打开影视详情：" + title)
+            button.clicked.connect(
+                lambda checked=False, name=title, release=year:
+                    self.search_requested.emit(f"{name} {release}".strip())
+            )
+            layout.addWidget(button)
 
     def refresh_status(self) -> None:
         """实际执行工具探测命令，按真实结果渲染状态。"""
