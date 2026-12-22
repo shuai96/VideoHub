@@ -249,7 +249,8 @@ class SearchService:
                     # Playwright 是可选依赖，缺失或浏览器不可用时不影响搜索主流程。
                     dynamic_targets = [
                         page.url for page in pages
-                        if page.error or (not page.title and not page.description)
+                        if not page.error and page.status_code == 200
+                        and (not page.title and not page.description)
                     ][:settings.crawler_max_pages]
                     if dynamic_targets:
                         try:
@@ -262,7 +263,8 @@ class SearchService:
                             dynamic_by_url = {page.url: page for page in dynamic_pages}
                             pages = [
                                 dynamic_by_url.get(page.url, page)
-                                if (page.error or (not page.title and not page.description))
+                                if (not page.error and page.status_code == 200
+                                    and (not page.title and not page.description))
                                 and not dynamic_by_url.get(page.url, page).error
                                 else page
                                 for page in pages
