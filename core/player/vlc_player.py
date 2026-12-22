@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 
 
 class VLCPlayer:
+    """通过 python-vlc 控制 libVLC，提供音量、轨道和播放进度操作。"""
+
     supports_controls = True
 
     def __init__(self, wid: int | None = None) -> None:
@@ -26,6 +28,7 @@ class VLCPlayer:
 
     def start(self, url: str, start_time: float = 0.0,
               use_ytdl: bool = False) -> bool:
+        """延迟加载可选依赖，创建实例并载入媒体；异常时释放已建资源。"""
         self.stop()
         try:
             import vlc
@@ -52,6 +55,7 @@ class VLCPlayer:
             return False
 
     def _on_end(self, _event) -> None:
+        """接收 libVLC 的播放结束事件并更新后端 EOF 标志。"""
         self._ended = True
 
 
@@ -78,6 +82,7 @@ class VLCPlayer:
 
     def load_url(self, url: str, start_time: float = 0.0,
                  use_ytdl: bool = False) -> None:
+        """创建并播放媒体；网页解析可选经 yt-dlp 完成，起播定位异步等待播放态。"""
         if self._player is None:
             raise RuntimeError("libVLC 尚未启动")
         self._ended = False
@@ -91,6 +96,7 @@ class VLCPlayer:
             # VLC 在媒体开始后才能 seek，短延迟由播放器内部异步完成。
             import threading
             def seek_when_ready():
+                """等待播放器进入播放态后定位；实例被释放或重试耗尽时退出。"""
                 import time
                 for _ in range(30):
                     if self._player is None:
@@ -102,6 +108,7 @@ class VLCPlayer:
             threading.Thread(target=seek_when_ready, daemon=True).start()
 
     def stop(self) -> None:
+        """释放 media player、media 和 VLC instance，重复调用安全。"""
         player, self._player = self._player, None
         instance, self._instance = self._instance, None
         self._media = None
@@ -181,6 +188,7 @@ class VLCPlayer:
         if self._player: self._player.toggle_fullscreen()
 
     def get_tracks(self) -> list[dict]:
+        """合并可读取到的音轨和字幕轨描述；单类读取失败不影响另一类。"""
         if not self._player: return []
         tracks = []
         for kind, getter in (("aid", self._player.audio_get_track_description),

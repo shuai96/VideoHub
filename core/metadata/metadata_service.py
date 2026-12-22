@@ -1,4 +1,8 @@
-"""元数据聚合服务：只补充作品信息，不改变资源验证状态。"""
+"""元数据聚合用例：使用 TMDb 候选补充作品字段，不改变资源验证状态。
+
+匹配前对标题做字符归一并以序列相似度排序；匹配置信不足或外部接口异常时，
+返回原 Work，保留搜索阶段已收集的信息，不把元数据缺失当作播放失败。
+"""
 from __future__ import annotations
 
 import logging
@@ -21,9 +25,15 @@ class MetadataService:
     """可替换 Provider 的元数据用例服务。"""
 
     def __init__(self, provider: TMDbProvider | None = None) -> None:
+        """允许注入 Provider，便于替换数据源或在调用侧复用配置实例。"""
         self.provider = provider or TMDbProvider()
 
     def enrich(self, work: Work) -> Work:
+        """就地补全空白元数据字段；已有字段优先保留。
+
+        先在电影和剧集候选中按标题相似度选择一项，再获取详情；
+        请求、结构或类型异常均记录日志并返回当前对象。
+        """
         if not self.provider.is_configured:
             logger.info("未配置 TMDb 凭据，保留现有影视信息")
             return work

@@ -84,6 +84,7 @@ class QueryPlanner:
     """规则 + 可选 OpenAI-compatible LLM 的查询规划器。"""
 
     def plan(self, query: str, aliases: list[str] | None = None) -> QueryPlan:
+        """先构造规则计划，再按配置尝试 LLM；LLM 出错时返回规则计划。"""
         cleaned = " ".join(query.split()).strip()
         if not cleaned:
             raise ValueError("搜索关键词不能为空")
@@ -97,6 +98,7 @@ class QueryPlanner:
             return fallback
 
     def _rule_plan(self, query: str, aliases: list[str]) -> QueryPlan:
+        """以本地规则提取明示条件并生成有用途标记的高召回查询变体。"""
         year_match = re.search(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)", query)
         season_match = re.search(r"(?:第\s*(\d{1,2})\s*季|season\s*(\d{1,2}))", query, re.I)
         episode_match = re.search(r"(?:第\s*(\d{1,4})\s*[集话話]|S\d{1,2}\s*E(\d{1,4}))", query, re.I)
@@ -162,6 +164,11 @@ class QueryPlanner:
         return asyncio.run(self._llm_plan_async(fallback, aliases))
 
     async def _llm_plan_async(self, fallback: QueryPlan, aliases: list[str]) -> QueryPlan:
+        """调用 OpenAI-compatible chat completions 并校验结构化计划。
+
+        请求关闭自动重定向；响应经 Pydantic schema 校验后，恢复规则阶段中
+        用户明确输入的原始查询、年份、季数和集数，避免模型覆盖这些约束。
+        """
         from app.secrets import get_query_llm_api_key
 
         api_key = get_query_llm_api_key()

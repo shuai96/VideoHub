@@ -1,4 +1,8 @@
-"""百度千帆 Web Search API provider。"""
+"""百度千帆 Web Search API 适配器。
+
+凭据只在请求时读取；调用接口失败或没有密钥均返回空结果。返回引用先经 URL
+归一化、协议过滤和去重，再映射为共享的 SearchResult 领域模型。
+"""
 from __future__ import annotations
 import logging
 import httpx
@@ -12,8 +16,11 @@ logger = logging.getLogger(__name__)
 _ENDPOINT = "https://qianfan.baidubce.com/v2/ai_search/web_search"
 
 class BaiduProvider:
+    """把千帆搜索引用映射为统一搜索结果，不负责资源可播放性验证。"""
+
     def __init__(self, timeout: int | None = None, max_results: int | None = None,
                  api_key: str | None = None) -> None:
+        """配置请求限制；max_results 被限制在服务端允许的 1 到 50 范围内。"""
         self.timeout = timeout or settings.search_timeout
         self.max_results = max(1, min(max_results or settings.search_max_results, 50))
         self._api_key = api_key
@@ -23,6 +30,7 @@ class BaiduProvider:
         return bool((self._api_key if self._api_key is not None else get_baidu_api_key()).strip())
 
     def search(self, query: str) -> list[SearchResult]:
+        """请求 Web/视频引用并依 URL 去重；配置、HTTP 或 JSON 错误均降为空列表。"""
         normalize_proxy_environment()
         api_key = (self._api_key if self._api_key is not None else get_baidu_api_key()).strip()
         if not api_key:

@@ -41,6 +41,7 @@ class MpvPlayer:
 
     def __init__(self, mpv_path: str | None = None, wid: int | None = None,
                  headless: bool | None = None) -> None:
+        """准备 IPC 状态；headless 默认由 DISPLAY 是否存在决定。"""
         self.mpv_path = mpv_path or settings.mpv_path
         self.wid = wid
         self.headless = headless if headless is not None else not bool(os.environ.get("DISPLAY"))
@@ -61,6 +62,11 @@ class MpvPlayer:
 
     def start(self, url: str, start_time: float = 0.0,
               use_ytdl: bool = False) -> bool:
+        """启动 mpv 并轮询 IPC socket 就绪状态，失败时回收进程与 socket。
+
+        命令行参数依部署模式选择无头音视频输出或嵌入 X11 窗口；
+        socket 创建后连接成功才算启动成功。
+        """
         self.stop()
         self.socket_path = str(Path(tempfile.gettempdir()) / f"videosearch_mpv_{os.getpid()}.sock")
         if os.path.exists(self.socket_path):
@@ -103,6 +109,7 @@ class MpvPlayer:
                     logger.info("mpv IPC 已连接：%s", self.socket_path)
                     return True
                 except OSError:
+                    # Socket 文件可能先于 mpv 的 accept 端点就绪；短暂重试至上限。
                     if self._sock:
                         self._sock.close()
                         self._sock = None
@@ -112,6 +119,7 @@ class MpvPlayer:
         return False
 
     def stop(self) -> None:
+        """关闭 IPC，先温和终止 mpv，超时后强制结束并清除临时 socket 状态。"""
         if self._sock:
             try:
                 self._sock.close()
@@ -147,6 +155,11 @@ class MpvPlayer:
         return bool(self.get_property("eof-reached"))
 
     def _command(self, *args: Any) -> dict[str, Any] | None:
+        """发送带 request_id 的 JSON IPC 命令，并在短期限内匹配响应。
+
+        MPV 可能在同一读取块内返回多行，因此保留未消费尾部到持久 buffer；
+        忽略事件和其他请求响应，仅将本次 request_id 的消息交还调用方。
+        """
         if not self._sock:
             return None
         level = logging.INFO if args and args[0] in _CONTROL_COMMANDS else logging.DEBUG
@@ -250,6 +263,7 @@ class MpvPlayer:
 
     def load_url(self, url: str, start_time: float = 0.0,
                  use_ytdl: bool = False) -> None:
+        """有活动进程时替换播放列表中的媒体，否则重新启动后端。"""
         input_url = self._input_url(url, use_ytdl)
         if not self.is_running:
             self.start(url, start_time, use_ytdl=use_ytdl)

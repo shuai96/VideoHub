@@ -17,6 +17,7 @@ class PlayerChain:
     """尝试嵌入式播放器；失败后降级，不把外部播放器伪装成可控内核。"""
 
     def __init__(self, backends: list[Any]) -> None:
+        """保存按优先级排列的后端；直到 start 成功前没有活动后端。"""
         self._backends = backends
         self._active: Any | None = None
         self._wid: int | None = None
@@ -27,6 +28,7 @@ class PlayerChain:
 
     @wid.setter
     def wid(self, value: int | None) -> None:
+        """更新宿主窗口句柄，并同步到所有支持 wid 属性的后端。"""
         self._wid = value
         for backend in self._backends:
             if hasattr(backend, "wid"):
@@ -41,6 +43,7 @@ class PlayerChain:
         return bool(self._active and self._active.is_running)
 
     def start(self, url: str, start_time: float = 0.0, use_ytdl: bool = False) -> bool:
+        """先停止当前后端，再按既定顺序尝试启动；首个成功者成为活动后端。"""
         self.stop()
         for backend in self._backends:
             try:
@@ -56,6 +59,7 @@ class PlayerChain:
         return False
 
     def _call(self, method: str, *args, **kwargs):
+        """将控制请求转发给当前后端；没有活动后端时返回 None。"""
         if self._active is None:
             return None
         return getattr(self._active, method)(*args, **kwargs)
@@ -92,7 +96,11 @@ class PlayerChain:
 
 
 def create_player() -> PlayerChain:
-    """Windows: libmpv → libVLC → 系统默认；Linux: libmpv → libVLC → MPV IPC → 系统默认。"""
+    """按平台构造播放器降级顺序并返回统一控制门面。
+
+    Linux 将 MPV IPC 放在 libVLC 前，以保留已使用的 X11/Wayland 嵌入路径；
+    其他平台则在 libmpv 后尝试 VLC，最后才交给系统默认应用。
+    """
     backends: list[Any] = [LibMpvPlayer()]
     if sys.platform.startswith("linux"):
         # Wayland/XWayland 环境优先保留已有 MPV IPC 路径；libVLC 放在其后。

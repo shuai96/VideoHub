@@ -12,10 +12,13 @@ logger = logging.getLogger(__name__)
 
 
 class LibraryPage(QWidget):
+    """按指定模式展示本地作品库、收藏或观看历史。"""
+
     play_requested = Signal(int, int)
     work_opened = Signal()
 
     def __init__(self, state: AppState, mode: str, parent=None) -> None:
+        """校验列表模式，建立双击/刷新交互并立即加载本地数据。"""
         super().__init__(parent)
         if mode not in ("history", "favorites", "library"):
             raise ValueError("unsupported library page mode")
@@ -39,6 +42,7 @@ class LibraryPage(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
+        """清空并重新查询当前模式的数据，错误时在页面状态区报告。"""
         self.items.clear()
         try:
             from database import repository as repo
@@ -67,6 +71,7 @@ class LibraryPage(QWidget):
             self.status.setText(f"加载失败：{exc}")
 
     def _open_item(self, item: QListWidgetItem) -> None:
+        """从选中项恢复本地作品；历史项请求播放，其他项请求打开详情。"""
         try:
             from database import repository as repo
             data = item.data(Qt.UserRole)
@@ -87,6 +92,7 @@ class LibraryPage(QWidget):
 
 
 def _fmt(seconds: float) -> str:
+    """将非负秒数格式化为时分秒或分秒字符串。"""
     value = max(0, int(seconds or 0))
     hours, rem = divmod(value, 3600)
     minutes, secs = divmod(rem, 60)

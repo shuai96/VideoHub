@@ -11,16 +11,20 @@ from core.models import ResultCategory, SearchResult
 
 
 class SearchPage(QWidget):
+    """搜索结果列表控件；通过信号提交查询并转发被点击的结果。"""
+
     search_requested = Signal(str)
     open_detail_requested = Signal(object)
 
     def __init__(self, parent=None) -> None:
+        """初始化结果缓存并建立搜索栏、验证进度条和结果列表。"""
         super().__init__(parent)
         self.setObjectName("search_page")
         self._results_data: list[SearchResult] = []
         self._build_ui()
 
     def _build_ui(self) -> None:
+        """构建搜索输入、状态提示、验证进度和结果列表。"""
         root = QVBoxLayout(self)
         root.setContentsMargins(48, 36, 48, 36)
         root.setSpacing(20)
@@ -58,6 +62,7 @@ class SearchPage(QWidget):
         root.addWidget(self.results)
 
     def _on_search_clicked(self) -> None:
+        """校验输入并清理旧结果，然后发出非空搜索请求。"""
         query = self.input.text().strip()
         if not query:
             self.input.setFocus()
@@ -71,16 +76,19 @@ class SearchPage(QWidget):
         self.search_requested.emit(query)
 
     def set_query(self, query: str) -> None:
+        """设置输入框文本；非空时按普通提交流程启动搜索。"""
         self.input.setText(query)
         if query:
             self._on_search_clicked()
 
     def on_validation_started(self, total: int) -> None:
+        """将进度条切换为指定候选数范围并归零。"""
         self.validation_progress.setRange(0, max(1, total))
         self.validation_progress.setValue(0)
         self.validation_progress.setFormat("正在验证：%v / %m")
 
     def on_validation_progress(self, done: int, total: int, success: int) -> None:
+        """显示已检查数量、总数和可播放结果数。"""
         self.validation_progress.setRange(0, max(1, total))
         self.validation_progress.setValue(min(done, total))
         self.validation_progress.setFormat(
@@ -107,6 +115,7 @@ class SearchPage(QWidget):
 
     def on_results(self, results: list[SearchResult], examined: int | None = None,
                    playable_count: int | None = None) -> None:
+        """渲染最终验证结果并显示完成统计或无可播放结果提示。"""
         self.on_verified_results(results)
         count = len(results)
         self.validation_progress.setRange(0, 1)
@@ -127,10 +136,12 @@ class SearchPage(QWidget):
             )
 
     def on_error(self, message: str) -> None:
+        """隐藏验证进度条并展示搜索错误。"""
         self.validation_progress.hide()
         self.status.setText(f"搜索失败：{message}")
 
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        """按列表行号从结果缓存取回对象并发出详情打开信号。"""
         row = self.results.row(item)
         if 0 <= row < len(self._results_data):
             self.open_detail_requested.emit(self._results_data[row])

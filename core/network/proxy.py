@@ -1,4 +1,8 @@
-"""Normalize common proxy environment variables for HTTPX compatibility."""
+"""规范 HTTPX 使用的代理环境变量。
+
+该模块只处理常见环境变量中 ``socks://`` 的协议别名，不替用户选择代理、
+不验证代理连通性，也不改动 HTTP(S) 代理配置。
+"""
 from __future__ import annotations
 
 import logging

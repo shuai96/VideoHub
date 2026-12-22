@@ -12,6 +12,8 @@ from collections.abc import Sequence
 
 @dataclass(frozen=True, slots=True)
 class SearchMetrics:
+    """单次离线检索评估的排序、可播放性、重复率及剧集覆盖指标。"""
+
     precision_at_k: float
     recall_at_k: float
     reciprocal_rank: float
@@ -22,6 +24,7 @@ class SearchMetrics:
 
 
 def precision_at_k(ranked_ids: Sequence[str], relevant_ids: set[str], k: int) -> float:
+    """计算前 k 位相关结果占 k 的比例；列表较短时未命中位置仍计入分母。"""
     if k <= 0:
         raise ValueError("k 必须大于 0")
     selected = ranked_ids[:k]
@@ -29,6 +32,7 @@ def precision_at_k(ranked_ids: Sequence[str], relevant_ids: set[str], k: int) ->
 
 
 def recall_at_k(ranked_ids: Sequence[str], relevant_ids: set[str], k: int) -> float:
+    """计算前 k 位覆盖全部已标注相关 ID 的比例。"""
     if k <= 0:
         raise ValueError("k 必须大于 0")
     if not relevant_ids:
@@ -37,6 +41,7 @@ def recall_at_k(ranked_ids: Sequence[str], relevant_ids: set[str], k: int) -> fl
 
 
 def reciprocal_rank(ranked_ids: Sequence[str], relevant_ids: set[str]) -> float:
+    """返回首个相关结果名次的倒数；未命中时为零。"""
     for index, item in enumerate(ranked_ids, start=1):
         if item in relevant_ids:
             return 1.0 / index
@@ -44,6 +49,7 @@ def reciprocal_rank(ranked_ids: Sequence[str], relevant_ids: set[str]) -> float:
 
 
 def ndcg_at_k(ranked_ids: Sequence[str], relevant_ids: set[str], k: int) -> float:
+    """按二值相关性计算截断 DCG，并除以理想排序的 DCG。"""
     if k <= 0:
         raise ValueError("k 必须大于 0")
     dcg = sum(

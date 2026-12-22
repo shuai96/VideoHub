@@ -14,9 +14,12 @@ logger = logging.getLogger(__name__)
 
 
 class LibMpvPlayer:
+    """通过 python-mpv 绑定直接管理 libmpv 实例的播放器后端。"""
+
     supports_controls = True
 
     def __init__(self, wid: int | None = None) -> None:
+        """初始化未启动状态，并保存首次启动时使用的控制参数默认值。"""
         self.wid = wid
         self._player: Any = None
         self._closed = True
@@ -25,6 +28,7 @@ class LibMpvPlayer:
 
     def start(self, url: str, start_time: float = 0.0,
               use_ytdl: bool = False) -> bool:
+        """延迟导入绑定并创建实例；任一初始化/载入错误都会清理并返回 False。"""
         self.stop()
         try:
             import mpv
@@ -59,6 +63,7 @@ class LibMpvPlayer:
 
     def load_url(self, url: str, start_time: float = 0.0,
                  use_ytdl: bool = False) -> None:
+        """在已运行实例中替换当前媒体，并可在载入命令中附带起播位置。"""
         if not self._player or self._closed:
             raise RuntimeError("libmpv 尚未启动")
         # python-mpv 的 ytdl=True 会调用 yt-dlp hook；不需要手工拼接 ytdl://。
@@ -68,6 +73,7 @@ class LibMpvPlayer:
             self._player.command("loadfile", url, "replace")
 
     def stop(self) -> None:
+        """先清空本地活动状态，再尽力终止底层实例；可重复调用。"""
         player, self._player = self._player, None
         self._closed = True
         if player is not None:
@@ -83,6 +89,7 @@ class LibMpvPlayer:
         return self._player is not None and not self._closed
 
     def _get(self, name: str, default: Any = None) -> Any:
+        """安全读取属性：未运行或属性暂不可用时返回调用方提供的默认值。"""
         if not self.is_running:
             return default
         try:

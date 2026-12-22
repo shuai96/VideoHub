@@ -13,9 +13,12 @@ from ui.app_state import AppState
 
 
 class EpisodePage(QWidget):
+    """依据共享作品展示分季目录、剧集资源和完整度，并转发播放选择。"""
+
     play_requested = Signal(int, int)
 
     def __init__(self, state: AppState, parent=None) -> None:
+        """订阅作品变化，初始化当前季缓存、选中项和页面控件。"""
         super().__init__(parent)
         self.setObjectName("episode_page")
         self.state = state
@@ -27,6 +30,7 @@ class EpisodePage(QWidget):
         self._show_empty()
 
     def _build_ui(self) -> None:
+        """创建季选择器、剧集网格、资源列表和播放按钮。"""
         root = QVBoxLayout(self)
         root.setContentsMargins(48, 32, 48, 32)
         root.setSpacing(16)
@@ -81,6 +85,7 @@ class EpisodePage(QWidget):
         root.addLayout(body)
 
     def on_work_changed(self, work: Work | None) -> None:
+        """刷新作品标题、实际存在的季列表及默认季的剧集展示。"""
         self._work = work
         if work is None:
             self._show_empty()
@@ -104,6 +109,7 @@ class EpisodePage(QWidget):
             self._show_no_resources()
 
     def _on_season_changed(self, index: int) -> None:
+        """读取季选择器中的季号，并在其有效时重新渲染该季。"""
         if index < 0:
             return
         season = self.season_box.itemData(index)
@@ -111,6 +117,7 @@ class EpisodePage(QWidget):
             self._render_season(season)
 
     def _render_season(self, season: int) -> None:
+        """按指定季构建剧集按钮网格，并展示该季完整度和默认选集。"""
         work = self._work
         if work is None:
             return
@@ -147,6 +154,7 @@ class EpisodePage(QWidget):
             self._show_no_resources()
 
     def _select(self, number: int) -> None:
+        """选中当前季的一集，列出其资源并按可播放状态更新按钮。"""
         ep = self._current.get(number)
         if ep is None:
             return
@@ -163,10 +171,12 @@ class EpisodePage(QWidget):
         self.play_btn.setText("播放此集" if ep.is_playable else "此集暂无可播放资源")
 
     def _on_play(self) -> None:
+        """若已有选集，则发出对应季号和集号的播放请求。"""
         if self._selected:
             self.play_requested.emit(*self._selected)
 
     def _clear_grid(self) -> None:
+        """从网格布局移除旧控件，并延迟销毁这些 QWidget。"""
         while self.grid.count():
             item = self.grid.takeAt(0)
             w = item.widget()
@@ -174,6 +184,7 @@ class EpisodePage(QWidget):
                 w.deleteLater()
 
     def _show_empty(self) -> None:
+        """清除当前作品、季选择、剧集网格和资源列表。"""
         self.title_label.setText("剧集管理")
         self.completeness_label.setText("")
         self.season_box.blockSignals(True)
@@ -187,6 +198,7 @@ class EpisodePage(QWidget):
         self._work = None
 
     def _show_no_resources(self) -> None:
+        """显示尚无剧集资源的说明，并禁用播放按钮。"""
         self.resource_list.clear()
         self.resource_list.addItem("尚未解析到剧集资源")
         self.play_btn.setEnabled(False)

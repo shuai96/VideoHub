@@ -78,6 +78,8 @@ def _classify_google_page(html: str, final_url: str = "") -> str:
 
 @dataclass
 class _BrowserResult:
+    """单次浏览器搜索的页面快照、Cookie、提取链接及点击解析计数。"""
+
     html: str
     cookies: dict[str, str]
     final_url: str = ""
@@ -242,6 +244,7 @@ class _GoogleResultParser(HTMLParser):
     """从 Google HTML 中提取搜索结果；兼容 h3 外层/内层标签变化。"""
 
     def __init__(self) -> None:
+        """初始化 anchor 栈，以追踪 h3 位于链接内部或链接包裹 h3 的结构。"""
         super().__init__(convert_charrefs=True)
         self._anchor_stack: list[str | None] = []
         self._title_depth = 0
@@ -250,6 +253,7 @@ class _GoogleResultParser(HTMLParser):
         self.results: list[tuple[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs) -> None:
+        """记录当前链接，并在标题 h3 出现时开始收集其文本。"""
         attrs_dict = dict(attrs)
         if tag == "a":
             href = attrs_dict.get("href")
@@ -264,6 +268,7 @@ class _GoogleResultParser(HTMLParser):
         self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
+        """在 h3 结束时提交标题/链接对，在最外层 a 结束时清空状态。"""
         if tag == "h3" and self._title_depth:
             self._title_depth -= 1
             if self._title_depth == 0:
@@ -309,6 +314,7 @@ class GoogleProvider:
 
     def __init__(self, timeout: int | None = None, max_results: int | None = None,
                  browser_fallback: bool | None = None) -> None:
+        """初始化 HTTP/浏览器回退设置及批次熔断、共享并发控制状态。"""
         self.timeout = timeout or settings.search_timeout
         self.max_results = max_results or settings.search_max_results
         self.browser_fallback = (
@@ -338,6 +344,7 @@ class GoogleProvider:
             return self._batch_disabled_reason is None
 
     def _disable_for_batch(self, reason: str) -> None:
+        """以锁保护本轮熔断原因；首个触发原因用于日志，后续请求被跳过。"""
         with self._batch_lock:
             if self._batch_disabled_reason is None:
                 self._batch_disabled_reason = reason
@@ -350,10 +357,12 @@ class GoogleProvider:
     # ---------- 请求 ----------
 
     def _params(self, query: str) -> dict[str, str]:
+        """生成 HTTP 和浏览器共用的搜索参数，并限制单页结果数。"""
         return {"q": query, "num": str(min(self.max_results, 20)), "hl": "zh-CN"}
 
     def _http_search(self, query: str, cookies: dict[str, str] | None
                      ) -> tuple[str, str]:
+        """通过 HTTP 获取页面正文及页面类型；请求错误以空正文和状态标记返回。"""
         normalize_proxy_environment()
         try:
             response = httpx.get(
@@ -373,6 +382,7 @@ class GoogleProvider:
         )
 
     def _browser_search(self, query: str) -> _BrowserResult | None:
+        """调用浏览器回退；浏览器依赖或页面启动失败只影响本 Provider。"""
         url = f"{_ENDPOINT}?{urlencode(self._params(query))}"
         logger.info("[google] 启动无头浏览器执行搜索（含点击解析目标链接）：%s", query)
         started = time.monotonic()
@@ -394,6 +404,7 @@ class GoogleProvider:
 
     def _resolve_offline(self, raw_results: list[tuple[str, str]]
                          ) -> list[tuple[str, str]]:
+        """只解开可从链接本身还原的地址，不对新式 Google 跳转发起请求。"""
         resolved: list[tuple[str, str]] = []
         for href, title in raw_results:
             target = _offline_destination(href)
@@ -408,6 +419,7 @@ class GoogleProvider:
     # ---------- 主流程 ----------
 
     def search(self, query: str) -> list[SearchResult]:
+        """在并发额度内执行一次搜索；进入队列后会再次检查批次熔断状态。"""
         if not self.is_available:
             logger.info("[google] 本轮已熔断，跳过查询：%s", query)
             return []
@@ -419,6 +431,11 @@ class GoogleProvider:
             return self._search_once(query)
 
     def _search_once(self, query: str) -> list[SearchResult]:
+        """按 HTTP 直出、必要时浏览器回退的顺序执行单次搜索。
+
+        Google 同意页/验证码会熔断本轮；HTTP 直连遇 enablejs 时记住状态，
+        避免同批后续请求重复尝试已知无效的路径。
+        """
         if not self._direct_http_disabled:
             html, page_type = self._http_search(query, None)
             if page_type == "search_results_or_unknown" and "<h3" in html.lower():
@@ -475,6 +492,7 @@ class GoogleProvider:
                                page_type)
                 return []
             with self._state_lock:
+                # HTTP 不适用于当前会话时，只在本批次后续请求中禁用直连路径。
                 self._direct_http_disabled = True
             logger.info("[google] HTTP 直连未直接返回结果（页面类型=%s），"
                         "改用无头浏览器执行搜索", page_type)
@@ -511,6 +529,7 @@ class GoogleProvider:
 
     def _build_results(self, pairs: list[tuple[str, str]],
                        raw_count: int) -> list[SearchResult]:
+        """校验目标为外部 HTTP(S) URL，过滤 Google 内链并映射结果类别。"""
         results: list[SearchResult] = []
         seen: set[str] = set()
         for url, title in pairs:

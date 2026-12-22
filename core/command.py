@@ -22,11 +22,12 @@ logger = logging.getLogger("videosearch.command")
 
 
 def command_line(cmd: Sequence[str]) -> str:
-    """可直接复制到终端复现的命令行。"""
+    """用当前 shell 的转义规则格式化参数序列，供日志阅读和人工复现。"""
     return shlex.join([str(c) for c in cmd])
 
 
 def _clip(text: str, limit: int) -> str:
+    """裁剪 INFO 日志中的长文本；非正数限制表示不裁剪。"""
     text = (text or "").rstrip()
     if limit > 0 and len(text) > limit:
         return f"{text[:limit]}…[已截断，共 {len(text)} 字符，DEBUG 级别可见全文]"
@@ -35,6 +36,8 @@ def _clip(text: str, limit: int) -> str:
 
 @dataclass
 class CommandResult:
+    """外部命令执行结果；错误通过字段表达而不是要求调用方捕获异常。"""
+
     cmd: list[str]
     returncode: int | None = None
     stdout: str = ""
@@ -44,14 +47,17 @@ class CommandResult:
 
     @property
     def ok(self) -> bool:
+        """仅当命令正常返回码为零且没有执行错误时为真。"""
         return self.returncode == 0 and not self.error
 
     @property
     def line(self) -> str:
+        """返回便于日志显示的完整命令行。"""
         return command_line(self.cmd)
 
 
 def log_start(cmd: Sequence[str], label: str) -> None:
+    """在命令日志开关启用时记录执行前的命令行。"""
     if settings.log_commands:
         logger.info("[%s] 执行命令：%s", label, command_line(cmd))
 
@@ -113,7 +119,7 @@ def run_command(cmd: Sequence[str], *, timeout: float, label: str,
 
 
 def spawn(cmd: Sequence[str], *, label: str) -> subprocess.Popen | None:
-    """启动长驻进程（如 mpv），记录完整命令行。"""
+    """启动长驻进程（如 mpv）；启动失败返回 None，不接管后续进程生命周期。"""
     argv = [str(c) for c in cmd]
     log_start(argv, label)
     try:
@@ -139,6 +145,7 @@ def log_ipc(label: str, command: Sequence[Any], response: Any,
 
 
 def _as_text(value: Any) -> str:
+    """将超时异常中的 bytes/string 输出统一转换为可记录的文本。"""
     if value is None:
         return ""
     if isinstance(value, bytes):

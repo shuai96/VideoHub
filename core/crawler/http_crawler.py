@@ -78,10 +78,15 @@ class _MetadataParser(HTMLParser):
 
 
 class HTTPCrawler:
-    """具备 robots 检查、域名并发限制和 SSRF 基础防护的静态采集器。"""
+    """具备 robots 检查、域名并发限制和 SSRF 基础防护的静态采集器。
+
+    实例内缓存 robots 解析结果和按主机建立的信号量；一次 crawl 请求在每次
+    重定向后都会重新验证目标主机，且只读取受大小上限约束的 HTML 元数据。
+    """
 
     def __init__(self, *, concurrency: int = 4, per_host: int = 1,
                  timeout: float = 12.0, max_pages: int = 30) -> None:
+        """建立本实例的并发上限、单主机上限和 robots 结果缓存。"""
         self.concurrency = max(1, concurrency)
         self.per_host = max(1, per_host)
         self.timeout = timeout
@@ -90,7 +95,11 @@ class HTTPCrawler:
         self._host_locks: dict[str, asyncio.Semaphore] = {}
 
     async def crawl_many(self, urls: list[str]) -> list[PageMetadata]:
-        """并发采集有限页面；单页失败不会中断其他任务。"""
+        """并发采集去重后最多 max_pages 个页面；单页异常会作为结果保留。
+
+        全局 semaphore 限制同一批任务的总并发，主机 semaphore 则在 crawl()
+        内针对具体请求节流；结果按任务完成次序追加，不保证与输入次序相同。
+        """
         semaphore = asyncio.Semaphore(self.concurrency)
         unique = list(dict.fromkeys(urls))[:self.max_pages]
         results: list[PageMetadata] = []
@@ -109,6 +118,11 @@ class HTTPCrawler:
         return results
 
     async def crawl(self, url: str) -> PageMetadata:
+        """抓取一个 HTTP(S) 页面并提取标题、描述、图片、canonical 与 JSON-LD。
+
+        每一跳均经公网地址校验和 robots 规则检查；重定向不由 HTTP 客户端
+        自动跟随，便于在请求下一目标前重新执行这些限制。
+        """
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("只允许 HTTP(S) 页面 URL")
@@ -129,6 +143,7 @@ class HTTPCrawler:
                     parsed.netloc, asyncio.Semaphore(self.per_host)
                 )
                 async with host_lock:
+                    # robots 查询与页面 GET 共用主机并发槽，避免同一主机请求突增。
                     if not await self._allowed_by_robots(client, origin, current):
                         return PageMetadata(url=url, final_url=current,
                                             error="robots.txt disallow")
@@ -154,6 +169,7 @@ class HTTPCrawler:
                                     status_code=response.status_code,
                                     error="非 HTML 页面")
             body = response.content
+            # 检查响应实体大小后才交给 HTMLParser，避免处理超大页面。
             if len(body) > _MAX_BODY_BYTES:
                 raise ValueError("HTML 响应超过 2 MiB 上限")
             parser = _MetadataParser()
@@ -175,6 +191,7 @@ class HTTPCrawler:
 
     async def _allowed_by_robots(self, client: httpx.AsyncClient,
                                  origin: str, url: str) -> bool:
+        """按 origin 缓存 robots 决策；不可读取或非 404/410 时采取拒绝策略。"""
         if origin not in self._robots:
             robots = RobotFileParser()
             try:

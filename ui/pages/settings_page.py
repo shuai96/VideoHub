@@ -22,7 +22,10 @@ logger = logging.getLogger(__name__)
 
 
 class SettingsPage(QWidget):
+    """集中展示工具配置、密钥凭据和日志选项的可滚动设置页。"""
+
     def __init__(self, parent=None) -> None:
+        """构建静态配置摘要及各可编辑设置卡片。"""
         super().__init__(parent)
         self.setObjectName("settings_page")
         outer = QVBoxLayout(self)
@@ -96,9 +99,12 @@ class SettingsPage(QWidget):
         return card
 
     def _set_provider_enabled(self, key: str, enabled: bool) -> None:
+        """同步更新进程内搜索源开关及对应的用户级设置值。"""
         setattr(settings, key, bool(enabled))
         self._prefs.setValue(f"providers/{key}", bool(enabled))
+
     def _build_baidu_card(self) -> QFrame:
+        """创建百度千帆 API Key 输入、保存按钮和配置状态说明。"""
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
@@ -137,6 +143,7 @@ class SettingsPage(QWidget):
         return card
 
     def _save_baidu_key(self) -> None:
+        """将输入的百度 Key 交给密钥存储层，并更新页面反馈。"""
         try:
             set_baidu_api_key(self.baidu_key_input.text())
             configured = bool(self.baidu_key_input.text().strip())
@@ -203,14 +210,17 @@ class SettingsPage(QWidget):
         return card
 
     def _set_query_llm_enabled(self, enabled: bool) -> None:
+        """保存 Query Planner 开关，并同步应用设置对象。"""
         settings.query_llm_enabled = bool(enabled)
         self._prefs.setValue("query_llm_enabled", bool(enabled))
 
     def _set_crawler_limit(self, limit: int) -> None:
+        """更新页面采集上限及持久化设置。"""
         settings.crawler_max_pages = int(limit)
         self._prefs.setValue("crawler_max_pages", int(limit))
 
     def _set_crawler_enabled(self, enabled: bool) -> None:
+        """更新静态页面采集开关及持久化设置。"""
         settings.crawler_enabled = bool(enabled)
         self._prefs.setValue("crawler_enabled", bool(enabled))
 
@@ -255,6 +265,7 @@ class SettingsPage(QWidget):
         return card
 
     def _save_tmdb_token(self) -> None:
+        """保存 TMDb Read Access Token；成功后清除输入框内容。"""
         try:
             set_tmdb_access_token(self.tmdb_token_input.text())
             self.tmdb_token_input.clear()
@@ -262,6 +273,7 @@ class SettingsPage(QWidget):
         except Exception:
             logger.exception("保存 TMDb Token 失败")
     def _build_log_card(self) -> QFrame:
+        """创建日志级别、命令日志和输出截断长度设置控件。"""
         card = QFrame()
         card.setObjectName("card")
         card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
@@ -306,20 +318,24 @@ class SettingsPage(QWidget):
         return card
 
     def _on_level_changed(self, level: str) -> None:
+        """应用新的日志级别并刷新当前配置摘要。"""
         set_log_level(level)
         logger.info("设置页切换日志级别：%s", level)
         self._refresh_hint()
 
     def _on_command_toggled(self, checked: bool) -> None:
+        """更新命令日志开关并刷新设置摘要。"""
         settings.log_commands = checked
         logger.info("命令日志开关：%s", "开" if checked else "关")
         self._refresh_hint()
 
     def _on_limit_changed(self, value: int) -> None:
+        """更新日志输出截断长度并刷新设置摘要。"""
         settings.log_output_limit = value
         self._refresh_hint()
 
     def _refresh_hint(self) -> None:
+        """按当前配置重新生成日志级别、文件和截断设置说明。"""
         limit = settings.log_output_limit
         limit_text = "不截断" if limit == 0 else f"{limit} 字符（DEBUG 级别输出全文）"
         self.log_hint.setText(

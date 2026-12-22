@@ -1,6 +1,11 @@
-"""集中配置（pydantic-settings）。环境变量前缀 VIDEO_SEARCH_。
+"""应用集中配置（pydantic-settings）。
 
-外部命令路径均可覆盖：dev 用本机默认，prod 用环境变量注入。
+配置项可由 ``VIDEO_SEARCH_`` 前缀的环境变量以及当前工作目录中的
+``.env`` 文件提供；未覆盖时使用字段默认值。外部命令路径也属于可配置
+项，默认值适用于常见本地环境，部署时可由环境配置覆盖。
+
+模块导入时创建全局 ``settings`` 实例，并确保数据目录及数据库父目录
+存在；后续模块共享该实例及其运行时配置。
 """
 from __future__ import annotations
 
@@ -13,6 +18,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
+    """定义各子系统共用的配置项、默认值和字段值约束。"""
+
     model_config = SettingsConfigDict(
         env_prefix="VIDEO_SEARCH_", env_file=".env",
         env_file_encoding="utf-8", extra="ignore",
@@ -81,9 +88,11 @@ class Settings(BaseSettings):
     log_file_level: str = Field(default="DEBUG")  # 文件保留全量，便于事后排查
 
     def ensure_dirs(self) -> None:
+        """创建数据目录和数据库文件的父目录；已存在时不报错。"""
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
 
+# 统一实例在导入配置模块时构造，因此目录准备发生在使用 settings 之前。
 settings = Settings()
 settings.ensure_dirs()

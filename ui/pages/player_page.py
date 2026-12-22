@@ -21,6 +21,7 @@ class _VideoSurface(QWidget):
     """可接收双击及全屏退出快捷键的视频承载控件。"""
 
     def __init__(self, fullscreen_toggle, mouse_activity, parent=None) -> None:
+        """保存全屏及鼠标活动回调，并启用键盘焦点和鼠标跟踪。"""
         super().__init__(parent)
         self._fullscreen_toggle = fullscreen_toggle
         self._mouse_activity = mouse_activity
@@ -29,14 +30,17 @@ class _VideoSurface(QWidget):
         self.setMouseTracking(True)
 
     def mouseDoubleClickEvent(self, event) -> None:
+        """双击切换全屏并标记鼠标事件已处理。"""
         self._fullscreen_toggle()
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:
+        """鼠标移动时通知播放器页面，并继续执行 QWidget 默认处理。"""
         self._mouse_activity()
         super().mouseMoveEvent(event)
 
     def keyPressEvent(self, event) -> None:
+        """全屏状态下以 Escape/F11 退出全屏，其余按键交由基类处理。"""
         if self.fullscreen_active and event.key() in (Qt.Key_Escape, Qt.Key_F11):
             self._fullscreen_toggle()
             event.accept()
@@ -45,7 +49,10 @@ class _VideoSurface(QWidget):
 
 
 class PlayerPage(QWidget):
+    """MPV 播放器页面，管理视频控件、播放控制和本地观看进度。"""
+
     def __init__(self, state: AppState, parent=None) -> None:
+        """创建播放器后端及播放状态，连接共享作品信号并建立界面。"""
         super().__init__(parent)
         self.setObjectName("player_page")
         self.state = state
@@ -64,6 +71,7 @@ class PlayerPage(QWidget):
         self._show_empty()
 
     def _build_ui(self) -> None:
+        """构建视频表面、播放/线路/音轨控制和剧集侧栏。"""
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(12)
@@ -172,6 +180,7 @@ class PlayerPage(QWidget):
         root.addLayout(body)
 
     def set_work(self, work: Work | None) -> None:
+        """响应共享作品变化；切换作品时先保存进度并停止原播放。"""
         if self._work and (work is None or work.title != self._work.title):
             if self.player.is_running:
                 self._save_progress()
@@ -191,6 +200,10 @@ class PlayerPage(QWidget):
             self.episode_list.addItem(item)
 
     def play_episode(self, season: int, number: int) -> None:
+        """选择目标剧集的首条可播放线路，恢复进度并启动或复用后端。
+
+        外部播放器回退模式不会启用应用内控制；启动失败时保留重试提示。
+        """
         if not self._work:
             return
         ep: Episode | None = self._work.episodes.get((season, number))
@@ -273,6 +286,7 @@ class PlayerPage(QWidget):
             widget.setEnabled(enabled)
 
     def _on_resource_changed(self, index: int) -> None:
+        """切换当前剧集线路并尽量恢复切换前的播放位置、暂停态和倍速。"""
         if index < 0 or index >= len(self._current_resources) or not self._current:
             return
         if not self.player.is_running:
@@ -293,6 +307,7 @@ class PlayerPage(QWidget):
             QTimer.singleShot(1200, lambda: self.player.pause())
 
     def _highlight(self, season: int, number: int) -> None:
+        """在侧栏中定位并选中指定季集对应的列表项。"""
         for i in range(self.episode_list.count()):
             item = self.episode_list.item(i)
             if item.data(Qt.UserRole) == (season, number):
@@ -300,18 +315,22 @@ class PlayerPage(QWidget):
                 break
 
     def toggle_pause(self) -> None:
+        """切换后端暂停状态并更新按钮文案。"""
         if not self.player.is_running:
             return
         self.player.toggle_pause()
         self.play_pause_btn.setText("▶ 播放" if self.player.paused else "⏸ 暂停")
 
     def play_next(self) -> None:
+        """请求播放排序后下一条可播放剧集。"""
         self._step(1)
 
     def play_prev(self) -> None:
+        """请求播放排序后上一条可播放剧集。"""
         self._step(-1)
 
     def _step(self, delta: int) -> None:
+        """按偏移量在可播放剧集序列中移动；越界时不循环跳转。"""
         if not self._work:
             return
         # 跳过没有可播放资源的集，避免点击“下一集”后停在空集。
@@ -325,12 +344,14 @@ class PlayerPage(QWidget):
             self.play_episode(eps[nxt].season, eps[nxt].number)
 
     def _cycle_speed(self) -> None:
+        """按预设速度序列切换后端倍速并更新按钮文字。"""
         speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
         nxt = next((s for s in speeds if s > self.player.speed + 0.01), speeds[0])
         self.player.set_speed(nxt)
         self.speed_btn.setText(f"{nxt:g}x")
 
     def _capture_playback_state(self) -> tuple[float, bool, float]:
+        """读取后端的播放位置、暂停标志和速度；后端未运行时位置归零。"""
         if not self.player.is_running:
             return 0.0, False, self.player.speed
         return self.player.time_pos, self.player.paused, self.player.speed
@@ -340,12 +361,14 @@ class PlayerPage(QWidget):
         return
 
     def _toggle_fullscreen(self) -> None:
+        """根据当前全屏标志选择进入或退出全屏流程。"""
         if self._fullscreen:
             self._exit_fullscreen()
         else:
             self._enter_fullscreen()
 
     def _enter_fullscreen(self) -> None:
+        """隐藏周边控件并请求主窗口全屏，不重建视频窗口或后端。"""
         if self._fullscreen or not self.player.is_running:
             return
         host = self.window()
@@ -363,6 +386,7 @@ class PlayerPage(QWidget):
         self.video_widget.setFocus()
 
     def _exit_fullscreen(self, restart: bool = True) -> None:
+        """恢复普通页面布局；兼容参数不改变“不重启播放器”的行为。"""
         # restart 参数仅为兼容旧调用保留；全屏切换绝不重启/停止 MPV。
         if not self._fullscreen:
             return
@@ -379,6 +403,7 @@ class PlayerPage(QWidget):
         self.video_widget.setFocus()
 
     def _refresh_favorite_state(self) -> None:
+        """从仓储读取当前作品收藏状态并更新收藏按钮。"""
         if not self._work:
             self.favorite_btn.setText("☆ 收藏")
             return
@@ -389,6 +414,7 @@ class PlayerPage(QWidget):
             logger.exception("读取收藏状态失败")
 
     def _toggle_favorite(self) -> None:
+        """反转当前作品收藏状态；没有作品或写入失败时不继续更新。"""
         if not self._work:
             return
         try:
@@ -400,6 +426,7 @@ class PlayerPage(QWidget):
             logger.exception("更新收藏状态失败")
 
     def _install_shortcuts(self) -> None:
+        """在播放器页面子控件范围内注册暂停、寻址、音量和全屏快捷键。"""
         shortcuts = [
             ("Space", self.toggle_pause),
             ("Right", lambda: self._seek_relative(10)),
@@ -418,17 +445,21 @@ class PlayerPage(QWidget):
             self._shortcuts.append(shortcut)
 
     def _seek_relative(self, seconds: int) -> None:
+        """仅在播放器运行时按相对秒数调整播放位置。"""
         if self.player.is_running:
             self.player.seek(seconds, absolute=False)
 
     def _change_volume(self, delta: int) -> None:
+        """按增量调整音量滑块，并限制在其定义的范围内。"""
         self.volume_slider.setValue(max(0, min(100, self.volume_slider.value() + delta)))
 
     def _on_volume_changed(self, value: int) -> None:
+        """将音量滑块变化传给正在运行的播放器后端。"""
         if self.player.is_running:
             self.player.set_volume(value)
 
     def _refresh_tracks(self) -> None:
+        """读取后端音轨信息，分别填充音频和字幕选择框。"""
         if not self.player.is_running:
             return
         tracks = self.player.get_tracks()
@@ -461,25 +492,30 @@ class PlayerPage(QWidget):
         self.subtitle_track_combo.setEnabled(self.subtitle_track_combo.count() > 1)
 
     def _on_audio_track_changed(self, index: int) -> None:
+        """选择有效音频项时请求后端切换音轨。"""
         if index >= 0 and self.player.is_running:
             track_id = self.audio_track_combo.itemData(index)
             if track_id is not None:
                 self.player.select_track("aid", track_id)
 
     def _on_subtitle_track_changed(self, index: int) -> None:
+        """选择有效字幕项时请求后端切换字幕轨。"""
         if index >= 0 and self.player.is_running:
             self.player.select_track("sid", self.subtitle_track_combo.itemData(index))
 
     def _on_seek(self, value: int) -> None:
+        """将进度滑块的千分比位置换算为绝对秒数并跳转。"""
         if self.player.is_running and self.player.duration > 0:
             self.player.seek(self.player.duration * value / 1000)
 
     @Slot(QListWidgetItem)
     def _on_episode_double_clicked(self, item: QListWidgetItem) -> None:
+        """从列表项附带的数据读取季集号并开始播放。"""
         self.play_episode(*item.data(Qt.UserRole))
 
     def _save_progress(self, position: float | None = None,
                        duration: float | None = None) -> None:
+        """将当前播放位置写入本地进度记录；缺少作品或剧集时不操作。"""
         if not self._current or not self._work:
             return
         if position is None:
@@ -495,6 +531,7 @@ class PlayerPage(QWidget):
             logger.exception("保存观看进度失败")
 
     def _update_progress(self) -> None:
+        """定时同步进度显示、处理后端退出/EOF，并保存播放进度。"""
         if not self.player.is_running:
             self._progress_timer.stop()
             if self._current_url:
@@ -521,6 +558,7 @@ class PlayerPage(QWidget):
         self._save_progress(pos, dur)
 
     def _retry_current(self) -> None:
+        """使用当前线路和已保存进度重新启动后端，并恢复基本控件状态。"""
         if not self._current_url:
             return
         start_time = 0.0
@@ -553,6 +591,7 @@ class PlayerPage(QWidget):
             self.retry_btn.setVisible(True)
 
     def _show_empty(self) -> None:
+        """清理当前剧集、线路和进度展示，恢复播放器空页面提示。"""
         self.title_label.setText("视频播放")
         self.video_placeholder.show()
         self.retry_btn.setVisible(False)
@@ -566,6 +605,7 @@ class PlayerPage(QWidget):
         self.favorite_btn.setText("☆ 收藏")
 
     def stop_playback(self) -> None:
+        """停止进度定时器及后端，保存可用进度并清理当前播放状态。"""
         self._progress_timer.stop()
         if self.player.is_running and self._current:
             self._save_progress()
@@ -586,5 +626,6 @@ class PlayerPage(QWidget):
 
 
 def _fmt(seconds: float) -> str:
+    """将播放秒数格式化为分秒文本。"""
     m, s = divmod(int(seconds), 60)
     return f"{m:02d}:{s:02d}"

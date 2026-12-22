@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 def parse_resources(urls: list[str], default_season: int | None = None,
                     max_workers: int | None = None) -> list[ParsedResource]:
-    """解析一批页面 URL，合集自动展开为分集资源。"""
+    """解析一批页面并将分组结果展平；输出顺序取决于并发任务完成顺序。"""
     grouped = parse_resources_grouped(urls, default_season, max_workers)
     out: list[ParsedResource] = []
     for entries in grouped.values():
@@ -35,7 +35,10 @@ def parse_resources_grouped(urls: list[str], default_season: int | None = None,
                             ) -> dict[str, list[ParsedResource]]:
     """按源页 URL 分组返回解析结果：{输入URL: [该页解析/展开出的资源]}。
 
-    供搜索阶段逐候选判定「是否真实可播放」。
+    供搜索阶段逐候选判定「是否真实可播放」。按源 URL 返回解析结果，并在
+    每个页面完成时触发可选回调；回调运行于收集 futures 的调用线程。
+    页面任务异常会封装为该 URL 对应的 ``ParsedResource(error=...)``，
+    因此不会使其他 URL 的解析结果丢失。
     """
     if not urls:
         return {}
@@ -49,6 +52,7 @@ def parse_resources_grouped(urls: list[str], default_season: int | None = None,
     completed = 0
 
     def parse_one(url: str) -> tuple[str, list[ParsedResource]]:
+        """单页解析；仅识别为 playlist 的页面尝试合集展开。"""
         try:
             parsed = parser.parse(url, default_season)
             if parsed.raw.get("is_playlist"):

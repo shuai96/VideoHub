@@ -1,4 +1,8 @@
-"""仓储层：常用数据库操作。"""
+"""仓储层：封装搜索历史、作品、剧集、收藏和观看进度的数据库读写。
+
+调用方使用这里的函数访问 ORM；每项操作自行获取并关闭会话，结果以
+基础类型或核心模型返回，避免 UI 页面直接依赖数据库表对象。
+"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -16,16 +20,19 @@ from database.models import (
 
 
 def _now() -> str:
+    """生成秒级精度的本地 ISO 时间字符串，供记录字段排序和展示。"""
     return datetime.now().isoformat(timespec="seconds")
 
 
 def add_search(query: str) -> None:
+    """追加一条搜索记录；不会在此处合并或去重历史记录。"""
     with get_session() as s:
         s.add(SearchRecord(query=query, created_at=_now()))
         s.commit()
 
 
 def recent_searches(limit: int = 10) -> list[str]:
+    """按创建时间倒序读取搜索词，并仅在返回列表中去除重复项。"""
     with get_session() as s:
         rows = s.execute(
             select(SearchRecord).order_by(SearchRecord.created_at.desc()).limit(limit)
@@ -39,6 +46,11 @@ def recent_searches(limit: int = 10) -> list[str]:
 
 
 def save_work(work) -> int:
+    """插入或更新作品及其剧集、资源，提交后返回作品主键。
+
+    已存在的作品按标题查找；作品字段仅在新值有内容时覆盖已有值。
+    剧集按作品/季/集匹配，资源按剧集/URL匹配，已有记录不重复插入。
+    """
     with get_session() as s:
         row = s.execute(select(WorkRecord).where(WorkRecord.title == work.title)).scalar_one_or_none()
         if row is None:
@@ -87,7 +99,7 @@ def save_work(work) -> int:
 
 
 def save_metadata(work_id: int, work) -> None:
-    """持久化作品元数据扩展字段；媒体直链和 API 凭据不会进入此表。"""
+    """保存作品的元数据扩展字段；媒体直链和 API 凭据不会写入此表。"""
     payload = {
         "original_title": work.original_title,
         "poster_url": work.poster_url,
@@ -111,7 +123,10 @@ def save_metadata(work_id: int, work) -> None:
 
 
 def get_episode_id(season: int, number: int, work_title: str | None = None) -> int | None:
-    """按作品、季和集定位记录，避免不同作品的 S1E1 共用观看进度。"""
+    """按季号、集号查找剧集主键；提供作品标题时将查询限定到该作品。
+
+    未提供标题时，若不同作品存在相同季集号，则返回主键最新的一条。
+    """
     with get_session() as s:
         query = select(EpisodeRecord).where(
             EpisodeRecord.season == season,
@@ -126,6 +141,7 @@ def get_episode_id(season: int, number: int, work_title: str | None = None) -> i
 
 
 def save_progress(episode_id: int, position: float, duration: float) -> None:
+    """新增或覆盖指定剧集的播放位置、总时长和更新时间。"""
     with get_session() as s:
         row = s.execute(
             select(WatchProgress).where(WatchProgress.episode_id == episode_id)
@@ -140,6 +156,7 @@ def save_progress(episode_id: int, position: float, duration: float) -> None:
 
 
 def load_progress(episode_id: int) -> float:
+    """读取指定剧集的播放位置；无进度记录时返回 ``0.0``。"""
     with get_session() as s:
         wp = s.execute(
             select(WatchProgress).where(WatchProgress.episode_id == episode_id)
@@ -164,6 +181,7 @@ def set_favorite(work_title: str, favorite: bool = True) -> bool:
 
 
 def is_favorite(work_title: str) -> bool:
+    """判断指定标题的作品是否存在收藏关系。"""
     with get_session() as s:
         return s.execute(
             select(FavoriteRecord.id)
@@ -173,6 +191,10 @@ def is_favorite(work_title: str) -> bool:
 
 
 def list_favorites(limit: int = 200) -> list[dict]:
+    """按收藏时间倒序列出收藏作品，返回主键、标题、年份和收藏时间。
+
+    查询条数限制在 1 至 1000 之间。
+    """
     with get_session() as s:
         rows = s.execute(
             select(WorkRecord.id, WorkRecord.title, WorkRecord.year, FavoriteRecord.created_at)
@@ -187,7 +209,10 @@ def list_favorites(limit: int = 200) -> list[dict]:
 
 
 def list_watch_history(limit: int = 200) -> list[dict]:
-    """按最近进度更新时间返回观看历史。"""
+    """按进度更新时间倒序列出已有进度的剧集及所属作品信息。
+
+    查询条数限制在 1 至 1000 之间；结果不包含尚无进度记录的剧集。
+    """
     with get_session() as s:
         rows = s.execute(
             select(
@@ -213,7 +238,11 @@ def list_watch_history(limit: int = 200) -> list[dict]:
 
 
 def load_work(work_title: str):
-    """从本地数据库恢复作品与剧集，供收藏/历史继续播放。"""
+    """按标题还原核心 ``Work`` 对象及其元数据、剧集和播放资源。
+
+    作品不存在时返回 ``None``。无法识别的资源平台回退为 ``OTHER``；
+    无效或类型不符的元数据载荷只记录异常，不阻止作品其余信息恢复。
+    """
     from core.models import Episode, ParsedResource, Platform, Work
 
     with get_session() as s:
@@ -264,6 +293,7 @@ def load_work(work_title: str):
 
 
 def list_works(limit: int = 200) -> list[dict]:
+    """按标题升序列出本地作品摘要，查询条数限制在 1 至 1000 之间。"""
     with get_session() as s:
         rows = s.execute(
             select(WorkRecord.id, WorkRecord.title, WorkRecord.year, WorkRecord.region)

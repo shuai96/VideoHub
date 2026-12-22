@@ -20,16 +20,22 @@ _SETTLE_MS = 1200
 
 
 class PlaywrightCrawler:
-    """按需启动无头 Chrome/Chromium，提取 JS 渲染后的公开页面元数据。"""
+    """按需启动无头 Chrome/Chromium，提取 JS 渲染后的公开页面元数据。
+
+    静态爬虫实例复用于公网地址和 robots 检查；浏览器只在批次内启动一次，
+    页面上下文则逐 URL 创建并在 finally 中关闭，避免会话状态跨目标复用。
+    """
 
     def __init__(self, *, timeout: float = 20.0, max_pages: int = 10,
                  concurrency: int = 2) -> None:
+        """初始化动态采集的超时、任务数和并发上限，并准备静态安全检查器。"""
         self.timeout_ms = max(3000, int(timeout * 1000))
         self.max_pages = max(1, max_pages)
         self.concurrency = max(1, concurrency)
         self._static_guard = HTTPCrawler(timeout=timeout, max_pages=max_pages)
 
     async def crawl_many(self, urls: list[str]) -> list[PageMetadata]:
+        """在一个浏览器进程中并发处理去重后的有限 URL 列表。"""
         unique = list(dict.fromkeys(urls))[:self.max_pages]
         semaphore = asyncio.Semaphore(self.concurrency)
         try:
@@ -52,6 +58,7 @@ class PlaywrightCrawler:
                 await browser.close()
 
     async def _crawl_one(self, browser, url: str) -> PageMetadata:
+        """为单一来源主机建立隔离上下文，验证请求并提取渲染后的元数据。"""
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("只允许 HTTP(S) 页面 URL")
@@ -73,6 +80,7 @@ class PlaywrightCrawler:
         try:
             # 只允许同一主机请求，减少第三方跟踪和跨站请求；每个请求再次校验 DNS。
             async def guard(route):
+                """仅放行原始主机的 HTTP(S) 请求，并在每次路由请求时复查 DNS。"""
                 request = route.request
                 if request.resource_type in {"image", "media", "font"}:
                     await route.abort()

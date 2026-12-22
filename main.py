@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""VideoSearch 入口。
+"""VideoSearch 命令行入口。
+
+本模块负责解析命令行参数并分派到对应子命令；实际搜索、桌面界面和
+工具链探测分别由各自的服务层完成。日志参数既可放在子命令前，也可
+放在子命令后；具体覆盖关系由 ``_effective_level`` 统一处理。
 
 用法：
   python main.py search "不死法医" [--parse] [--fallback] [--json PATH]
@@ -22,9 +26,13 @@ logger = logging.getLogger(__name__)
 
 
 def cmd_search(args: argparse.Namespace) -> None:
+    # 先设置日志并初始化数据库，再延迟加载 repository，避免命令启动前
+    # 由该模块导入触发额外的数据库依赖。
     bootstrap(log_level=_effective_level(args), log_commands=_effective_command_log(args))
     from database import repository as repo
 
+    # 记录查询后执行可播放资源搜索；后续的作品识别、剧集归并与完整度
+    # 统计均基于本次搜索返回的上下文和解析结果。
     repo.add_search(args.query)
     service = SearchService(force_fallback=args.fallback)
     outcome = service.search_playable(
@@ -43,6 +51,8 @@ def cmd_search(args: argparse.Namespace) -> None:
     print(f"\n=== 作品识别：{args.query} ===")
     print(f"  年份: {meta.get('year', '未知')} | 地区: {meta.get('region', '未知')} | 预期集数: {expected or '未知'}")
 
+    # 搜索过程产生的解析结果始终用于构建剧集清单；--parse 仅控制是否
+    # 在终端单独展示解析明细。
     parsed: list[ParsedResource] = outcome.parsed
     if args.parse:
         print(f"\n=== 验证阶段解析明细（共 {len(parsed)} 条资源）===")
@@ -62,12 +72,14 @@ def cmd_search(args: argparse.Namespace) -> None:
     if report.missing_numbers:
         print(f"  缺失集号: {report.missing_numbers[:20]}{' ...' if len(report.missing_numbers) > 20 else ''}")
 
+    # 数据库保存失败只记录警告，不阻止终端报告或可选 JSON 导出。
     try:
         work_id = repo.save_work(work)
         print(f"\n已保存数据库（work_id={work_id}）")
     except Exception as exc:
         logger.warning("数据库保存失败：%s", exc)
 
+    # JSON 导出是可选的；数据来自已整理的剧集及完整度报告。
     if args.json:
         out = Path(args.json)
         payload = {
@@ -89,11 +101,13 @@ def cmd_search(args: argparse.Namespace) -> None:
 
 
 def cmd_ui(args: argparse.Namespace) -> None:
+    # UI 在需要时才导入；界面的日志与启动初始化由 run_app 接收相同配置。
     from ui.main_window import run_app
     run_app(log_level=_effective_level(args), log_commands=_effective_command_log(args))
 
 
 def cmd_doctor(args: argparse.Namespace) -> None:
+    # 探测子命令也先执行统一启动流程，之后才导入并调用工具链探测器。
     bootstrap(log_level=_effective_level(args), log_commands=_effective_command_log(args))
     from core.toolchain import probe_all
 
@@ -105,17 +119,27 @@ def cmd_doctor(args: argparse.Namespace) -> None:
 
 
 def _effective_level(args: argparse.Namespace) -> str | None:
-    """子命令 --log-level 优先，其次全局，最后配置/环境变量。"""
+    """确定 CLI 要传给启动层的日志级别。
+
+    子命令位置的 ``--log-level`` 优先于子命令前的全局选项；两者均未
+    指定时返回 ``None``，由启动层从配置（含环境变量）读取默认值。
+    """
     return getattr(args, "log_level", None) or getattr(args, "log_level_global", None)
 
 
 def _effective_command_log(args: argparse.Namespace) -> bool | None:
+    """将关闭命令日志的 CLI 开关转换为启动层可选覆盖值。
+
+    任一作用域指定 ``--no-command-log`` 时返回 ``False``；否则返回
+    ``None``，保留配置中 ``log_commands`` 的当前值。
+    """
     if getattr(args, "no_command_log", False) or getattr(args, "no_command_log_global", False):
         return False
     return None
 
 
 def _add_log_args(parser: argparse.ArgumentParser, *, global_scope: bool = False) -> None:
+    """给解析器注册日志选项，并用不同目的地保存全局/子命令值。"""
     suffix = "_global" if global_scope else ""
     parser.add_argument("--log-level", dest=f"log_level{suffix}",
                         choices=LOG_LEVEL_CHOICES, default=None,
@@ -125,6 +149,7 @@ def _add_log_args(parser: argparse.ArgumentParser, *, global_scope: bool = False
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """创建 CLI 参数树；子命令解析后通过 ``func`` 字段分派执行。"""
     parser = argparse.ArgumentParser(prog="videosearch", description="VideoSearch 全网视频搜索与剧集整理工具")
     _add_log_args(parser, global_scope=True)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -149,6 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    """解析命令行并调用所选子命令的处理函数。"""
     args = build_parser().parse_args()
     args.func(args)
 

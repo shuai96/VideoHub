@@ -1,4 +1,9 @@
-"""从标题提取季/集。无法确定返回 None，绝不猜测。"""
+"""从标题或页面 URL 提取可被明确识别的季号、集号和总集数。
+
+多种格式按明确程度依次尝试；无法从文本确定的字段保持 ``None``，
+不以资源数量或附近数字推测集号。``core_title`` 单独处理搜索修饰词，
+不参与集号解析。
+"""
 from __future__ import annotations
 
 import re
@@ -7,6 +12,8 @@ from dataclasses import dataclass
 
 @dataclass
 class EpisodeHint:
+    """一次文本解析得到的季、集、总集数及原始命中片段。"""
+
     season: int | None
     episode: int | None
     total_episodes: int | None = None
@@ -31,6 +38,7 @@ _CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "�
 
 
 def _cn_to_int(text: str) -> int | None:
+    """将当前正则支持的一至九、十至十九及整十/组合中文数词转为整数。"""
     if text in _CN:
         return _CN[text]
     if text.startswith("十"):
@@ -42,6 +50,11 @@ def _cn_to_int(text: str) -> int | None:
 
 
 def extract(text: str, default_season: int | None = None) -> EpisodeHint:
+    """从文本按优先级提取季集标记；默认季仅在集号和季号均缺失时应用。
+
+    集号命中规则按 SxxExxx、中文季集、NxM、中文集、区间首项、E/EP 的顺序，
+    以减少较强结构被较宽泛规则抢先解释的情况。
+    """
     if not text:
         return EpisodeHint(None, None)
 
@@ -81,6 +94,7 @@ def extract(text: str, default_season: int | None = None) -> EpisodeHint:
 
 
 def _extract_total(text: str) -> int | None:
+    """提取「N-M全集」或多个「全/共 N 集」提示中的最大总集数。"""
     if (m := _RE_RANGE.search(text)):
         return int(m.group(1))
     totals = [int(x) for x in _RE_TOTAL.findall(text)]

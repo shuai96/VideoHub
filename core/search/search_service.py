@@ -71,6 +71,7 @@ class SearchService:
 
     def __init__(self, force_fallback: bool = False,
                  parser: YTDLPParser | None = None) -> None:
+        """创建各搜索 Provider 与页面解析器；允许注入解析器便于复用配置。"""
         self.ddgr = DDGRProvider()
         self.bing = BingProvider()
         self.baidu = BaiduProvider()
@@ -79,6 +80,7 @@ class SearchService:
         self.force_fallback = force_fallback
 
     def search(self, query: str) -> list[SearchResult]:
+        """运行常规搜索并合并各来源结果；单 Provider 失败不会阻断其他来源。"""
         # 用核心剧名搜索：剥离「全集/22集/在线观看」等修饰词。
         # 带空格和修饰词的长短语会让 Bing 返回跑偏的结果（如单字字典条目），
         # 搜核心剧名才能拿到真实的影视/视频页面。
@@ -158,6 +160,10 @@ class SearchService:
         - 视频候选先按剧名过滤干扰项，再用 yt-dlp 实际验证可播放性。
         - 仅在单页验证成功后推送到 UI；验证进度按完成页面数实时回报。
         - 每个通用变体都并发查询 ddgr 与 Bing，不限定具体视频平台。
+
+        搜索并发与解析并发分属两个阶段：前者限流 Provider 请求，后者由资源
+        解析编排控制。取消标志在扇出及验证前检查；已完成的单页回调仍可更新
+        outcome，context 始终保留候选线索以便上层识别作品元数据。
         """
         from core.episodes.episode_service import EpisodeService
         from core.parser.resource_parser import parse_resources_grouped
@@ -206,6 +212,7 @@ class SearchService:
                 completed = 0
 
                 async def run_one(variant: str, name: str, provider) -> None:
+                    """执行一个 provider/query 组合，并在 finally 中上报完成进度。"""
                     nonlocal completed
                     if cancel_event and cancel_event.is_set():
                         return
@@ -266,6 +273,7 @@ class SearchService:
                         and (not page.title and not page.description)
                     ][:settings.crawler_max_pages]
                     if dynamic_targets:
+                        # 只将静态抓取成功但缺少标题/简介的页面送入动态浏览器。
                         try:
                             from core.crawler.playwright_crawler import PlaywrightCrawler
                             dynamic_pages = asyncio.run(PlaywrightCrawler(
@@ -322,6 +330,7 @@ class SearchService:
                 by_url = {result.url: result for result in candidates}
 
                 def on_page_verified(url: str, entries: list[ParsedResource]) -> None:
+                    """保存已解析资源；只有该页面含 playable 条目才实时推送搜索项。"""
                     result = by_url.get(url)
                     outcome.parsed.extend(entries)
                     if result is not None and any(item.playable for item in entries):
@@ -331,6 +340,7 @@ class SearchService:
                             results_cb(self.mixed_sort(list(outcome.playable)))
 
                 def on_validation_progress(done: int, total: int) -> None:
+                    """将逐页验证进度连同当前可播放数量转交 UI。"""
                     if validation_progress_cb:
                         validation_progress_cb(done, total, len(outcome.playable))
 
@@ -369,6 +379,7 @@ class SearchService:
 
     @staticmethod
     def deduplicate(results: list[SearchResult]) -> list[SearchResult]:
+        """按保留剧集查询参数的 URL 键去重，冲突时留下摘要更长的记录。"""
         from urllib.parse import urlparse
 
         seen: dict[str, SearchResult] = {}
@@ -380,6 +391,7 @@ class SearchService:
 
     @staticmethod
     def mixed_sort(results: list[SearchResult]) -> list[SearchResult]:
+        """按合集/资源/作品/资讯，再按平台优先级及标题稳定排序。"""
         def rank(r: SearchResult):
             try:
                 p = _PLATFORM_ORDER.index(r.platform.value)

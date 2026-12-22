@@ -25,11 +25,19 @@ def _host(url: str) -> str:
 
 
 class PlaylistParser:
+    """通过 yt-dlp 展开合集条目，并把可识别的条目映射为分集资源。"""
+
     def __init__(self, ytdlp_path: str | None = None, timeout: int | None = None) -> None:
+        """采用显式配置覆盖应用默认的 yt-dlp 路径和解析超时。"""
         self.ytdlp_path = ytdlp_path or settings.ytdlp_path
         self.timeout = timeout or settings.parse_timeout
 
     def parse_playlist(self, url: str, default_season: int | None = None) -> list[ParsedResource]:
+        """解析一个播放列表页面；不递归进入嵌套合集，也跳过无法确认集号的条目。
+
+        yt-dlp 退出错误、空输出或 JSON 格式错误均返回空列表，让调用方可沿用
+        对原始页面的普通解析结果，而不会把错误条目伪装成展开成功。
+        """
         cmd = [self.ytdlp_path, "--dump-single-json", "--flat-playlist",
                "--no-warnings", "--no-update", "--socket-timeout", "10", url]
         result = run_command(cmd, timeout=self.timeout, label="yt-dlp-playlist")
@@ -52,6 +60,7 @@ class PlaylistParser:
 
         # 兼容两种输出：单 JSON（含 entries）或逐行 JSON。
         if isinstance(info.get("entries"), list):
+            # yt-dlp 的完整播放列表对象带 entries；兼容输出单条对象的情形。
             playlist_title = info.get("title") or ""
             entries_raw = info["entries"]
             total = info.get("playlist_count") or len(entries_raw)
@@ -73,6 +82,7 @@ class PlaylistParser:
             hint = extract(title, default_season)
             episode = hint.episode
             if episode is None:
+                # 某些 flat-playlist 条目没有标题集数，但其 URL 查询参数带分 P 编号。
                 episode = episode_from_url(entry_url)
             if episode is None:
                 logger.debug("合集条目无法确定集数，跳过：%s", entry_url[:80])

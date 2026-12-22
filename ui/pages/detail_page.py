@@ -1,4 +1,8 @@
-"""影视详情页：海报、中英文名、年份地区类型、简介、季数集数、资源来源、完整度。"""
+"""影视详情页及海报控件。
+
+页面订阅共享作品状态并呈现基础信息、剧集完整度和已验证线路；
+查询期间由主窗口更新状态提示，页面发出播放请求但不直接控制播放器。
+"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, QUrl
@@ -12,7 +16,10 @@ from ui.app_state import AppState
 
 
 class PosterWidget(QFrame):
+    """显示作品名称占位内容，并通过 Qt 网络管理器异步加载 HTTPS 海报。"""
+
     def __init__(self, title: str) -> None:
+        """创建海报占位区域，并连接网络请求完成信号。"""
         super().__init__()
         self.setObjectName("poster")
         self.setFixedSize(220, 320)
@@ -35,6 +42,7 @@ class PosterWidget(QFrame):
         self._network.finished.connect(self._on_image_loaded)
 
     def set_title(self, title: str) -> None:
+        """更新无海报时展示的短标题。"""
         self.name.setText(title[:2])
 
     def set_poster_url(self, url: str) -> None:
@@ -48,6 +56,7 @@ class PosterWidget(QFrame):
         self._network.get(QNetworkRequest(QUrl(url)))
 
     def _on_image_loaded(self, reply) -> None:
+        """读取已完成的网络响应；成功解码后替换占位内容并释放响应。"""
         try:
             if reply.error():
                 return
@@ -62,9 +71,12 @@ class PosterWidget(QFrame):
 
 
 class DetailPage(QWidget):
+    """展示当前作品详情，并向主窗口发出首集播放请求。"""
+
     play_requested = Signal(int, int)
 
     def __init__(self, state: AppState, parent=None) -> None:
+        """连接共享作品变化信号，创建详情控件并显示初始空状态。"""
         super().__init__(parent)
         self.setObjectName("detail_page")
         self.state = state
@@ -73,6 +85,7 @@ class DetailPage(QWidget):
         self._show_empty()
 
     def _build_ui(self) -> None:
+        """创建查询状态、海报、元数据、简介和资源来源展示区。"""
         root = QVBoxLayout(self)
         root.setContentsMargins(48, 36, 48, 36)
         root.setSpacing(20)
@@ -142,6 +155,7 @@ class DetailPage(QWidget):
         root.addStretch(1)
 
     def on_work_changed(self, work: Work | None) -> None:
+        """根据当前作品刷新文字、完整度、线路统计和播放按钮状态。"""
         if work is None:
             self._show_empty()
             return
@@ -197,6 +211,7 @@ class DetailPage(QWidget):
         self.lookup_status.setText("影视信息已整理；剧集资源来自已验证的可播放页面。")
 
     def begin_lookup(self, query: str) -> None:
+        """重置旧作品内容并显示新查询的加载提示和不定进度条。"""
         # 新作品查询开始时清空旧作品，避免失败后仍能误播上一次的内容。
         if self.state.work is not None:
             self.state.set_work(None)
@@ -209,27 +224,33 @@ class DetailPage(QWidget):
         self.lookup_progress.show()
 
     def set_lookup_status(self, message: str) -> None:
+        """设置搜索或详情处理阶段的状态文本。"""
         self.lookup_status.setText(message)
 
     def set_verified_count(self, count: int) -> None:
+        """显示当前已确认可播放页面数量。"""
         self.lookup_status.setText(f"已确认 {count} 个可播放资源页面，正在整理详情…")
 
     def set_validation_progress(self, done: int, total: int, success: int) -> None:
+        """更新候选页面验证进度及成功数量。"""
         self.lookup_progress.setRange(0, max(1, total))
         self.lookup_progress.setValue(min(done, total))
         self.lookup_progress.setFormat(f"资源验证：{done}/{total} · 成功 {success} 条")
         self.lookup_status.setText(f"正在验证资源；只有验证成功的线路会进入详情（{success} 条）。")
 
     def finish_lookup(self, work) -> None:
+        """结束加载状态；没有作品结果时显示无结果提示。"""
         self.lookup_progress.hide()
         if work is None:
             self.lookup_status.setText("没有检索到影视信息或可播放资源，请更换关键词重试。")
 
     def show_lookup_error(self, message: str) -> None:
+        """隐藏进度条并将查询错误显示在状态区域。"""
         self.lookup_progress.hide()
         self.lookup_status.setText(f"搜索失败：{message}")
 
     def _play_first_episode(self) -> None:
+        """查找排序后第一集可播放剧集并发出其季号、集号。"""
         work = self.state.work
         if not work:
             return
@@ -238,6 +259,7 @@ class DetailPage(QWidget):
             self.play_requested.emit(first.season, first.number)
 
     def _show_empty(self) -> None:
+        """清空作品相关标签并禁用首集播放按钮。"""
         self.title_label.setText("影视详情")
         self.original_label.setText("请在顶部搜索框输入电影、电视剧或动漫名称")
         self.meta_label.setText("")

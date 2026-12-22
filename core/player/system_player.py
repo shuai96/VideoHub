@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 
 class SystemDefaultPlayer:
+    """将 URL 交给操作系统关联程序；不拥有外部进程或播放状态。"""
+
     supports_controls = False
 
     def __init__(self) -> None:
@@ -22,6 +24,7 @@ class SystemDefaultPlayer:
 
     def start(self, url: str, start_time: float = 0.0,
               use_ytdl: bool = False) -> bool:
+        """按操作系统调用默认打开方式；start_time/use_ytdl 不被系统接口使用。"""
         self.stop()
         try:
             if sys.platform == "win32":
@@ -44,6 +47,7 @@ class SystemDefaultPlayer:
             raise RuntimeError("系统默认应用打开失败")
 
     def stop(self) -> None:
+        """只清除本对象的打开标记，不终止由操作系统或用户管理的应用。"""
         # 外部进程属于操作系统/用户，不擅自终止。
         self._opened = False
 

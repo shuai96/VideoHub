@@ -28,11 +28,19 @@ def _strip(text: str) -> str:
 
 
 class BingProvider:
+    """通过 Bing 搜索 HTML 获取候选链接的降级 Provider。"""
+
     def __init__(self, timeout: int | None = None, max_results: int | None = None) -> None:
+        """采用全局搜索超时和数量配置，可由调用参数覆盖。"""
         self.timeout = timeout or settings.search_timeout
         self.max_results = max_results or settings.search_max_results
 
     def search(self, query: str, first: int = 1) -> list[SearchResult]:
+        """请求一页 Bing 结果，网络 HTTP 错误最多短暂重试一次。
+
+        从页面列表项中提取 URL、标题和摘要；畸形代理配置等 ValueError
+        不做重试，以免相同配置错误反复等待。
+        """
         normalize_proxy_environment()
         url = (f"https://www.bing.com/search?q={quote(query)}"
                f"&count={self.max_results}&first={max(1, first)}")

@@ -22,19 +22,28 @@ def _host(url: str) -> str:
 
 
 class YTDLPParser:
+    """把 yt-dlp JSON 输出转换为领域资源对象的命令行适配器。"""
+
     def __init__(self, ytdlp_path: str | None = None, timeout: int | None = None,
                  max_workers: int | None = None) -> None:
+        """从调用参数或全局设置读取执行路径、超时和并行数。"""
         self.ytdlp_path = ytdlp_path or settings.ytdlp_path
         self.timeout = timeout or settings.parse_timeout
         self.max_workers = max_workers or settings.max_parse_workers
 
     def _build_command(self, url: str) -> list[str]:
+        """组装只读取单页 JSON 元数据、不下载媒体文件的命令参数。"""
         return [
             self.ytdlp_path, "--dump-single-json", "--no-warnings",
             "--no-update", "--skip-download", "--socket-timeout", "10", url,
         ]
 
     def parse(self, url: str, default_season: int | None = None) -> ParsedResource:
+        """最多进行三次单页解析；只有可播放或识别到合集时提前结束。
+
+        对未获播放格式的结果采用递增等待后重试，兼顾临时限流；最终仍失败时
+        返回最后一次解析状态，由上层决定是否保留或展示该页面。
+        """
         # 并发解析时站点可能限流（如 CCTV 间歇性 No video formats found），
         # 单独请求却成功。失败自动退避重试，避免把真实可播放源误判为不可播放。
         resource = ParsedResource(url=url, error="未解析")
@@ -50,6 +59,7 @@ class YTDLPParser:
         return resource
 
     def _parse_once(self, url: str, default_season: int | None = None) -> ParsedResource:
+        """执行一次 yt-dlp 调用，并将命令、退出码、JSON 错误统一映射为结果。"""
         cmd = self._build_command(url)
         result = run_command(cmd, timeout=self.timeout, label="yt-dlp")
         if result.error:
@@ -74,6 +84,7 @@ class YTDLPParser:
         return resource
 
     def parse_many(self, urls: list[str], default_season: int | None = None) -> list[ParsedResource]:
+        """并发解析多个页面；单个 future 异常只产生对应 URL 的错误结果。"""
         out = []
         with ThreadPoolExecutor(max_workers=self.max_workers) as ex:
             futures = {ex.submit(self.parse, u, default_season): u for u in urls}
@@ -85,6 +96,11 @@ class YTDLPParser:
         return out
 
     def _to_resource(self, info: dict[str, Any], url: str, default_season: int | None) -> ParsedResource:
+        """映射 yt-dlp 字段、格式列表、页面类型及标题中的季集提示。
+
+        formats 优先采用 ``formats``，其为空时才尝试 ``requested_formats``，
+        最后用顶层 ``url`` 作为单格式回退；播放列表本身不标为可播放页面。
+        """
         title = info.get("title") or ""
         hint = extract(title, default_season)
         formats: list[MediaFormat] = []

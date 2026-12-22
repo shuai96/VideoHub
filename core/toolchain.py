@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ToolStatus:
+    """单个外部可执行工具的探测结果及面向界面的简短描述。"""
+
     name: str
     path: str
     available: bool
@@ -24,11 +26,13 @@ class ToolStatus:
 
     @property
     def label(self) -> str:
+        """将探测状态格式化为简短中文标签。"""
         return f"{self.name} {'可用' if self.available else '不可用'}"
 
 
 def probe_tool(name: str, path: str, version_args: list[str] | None = None,
                timeout: float = 10.0) -> ToolStatus:
+    """从 PATH 定位并执行版本命令；缺失、超时或非零退出均记为不可用。"""
     resolved = shutil.which(path) or ""
     if not resolved:
         logger.warning("[%s] 未找到可执行文件：%s", name, path)

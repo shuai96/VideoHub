@@ -30,6 +30,8 @@ _COLLECTION_RE = re.compile(
 
 
 class DDGRUnavailableError(RuntimeError):
+    """ddgr 未安装、命令失败或其输出无法解析时使用的 Provider 异常。"""
+
     pass
 
 
@@ -40,6 +42,7 @@ def normalize_url(url: str) -> str:
 
 
 def detect_platform(host: str) -> Platform:
+    """按已知域名片段归类平台；当前检查基于传入主机字符串。"""
     mapping = {
         "bilibili.com": Platform.BILIBILI, "b23.tv": Platform.BILIBILI,
         "youtube.com": Platform.YOUTUBE, "youtu.be": Platform.YOUTUBE,
@@ -55,6 +58,10 @@ def detect_platform(host: str) -> Platform:
 
 
 def classify_result(title: str, url: str, snippet: str = "") -> tuple[ResultCategory, Platform]:
+    """结合站点域名、URL 路径和文字线索判断作品/视频/合集/资讯类别。
+
+    此处只做搜索结果类型标记；最终是否可播放须由解析阶段验证。
+    """
     from urllib.parse import urlparse
 
     host = (urlparse(url).hostname or "").lower()
@@ -82,14 +89,18 @@ def classify_result(title: str, url: str, snippet: str = "") -> tuple[ResultCate
 
 
 class DDGRProvider:
+    """封装 ddgr 命令行 JSON 搜索、有限重试和结果分类。"""
+
     def __init__(self, ddgr_path: str | None = None, timeout: int | None = None,
                  max_results: int | None = None, extra_args: str | None = None) -> None:
+        """从调用参数或全局配置初始化命令路径及搜索约束。"""
         self.ddgr_path = ddgr_path or settings.ddgr_path
         self.timeout = timeout or settings.search_timeout
         self.max_results = max_results or settings.search_max_results
         self.extra_args = extra_args if extra_args is not None else settings.ddgr_extra_args
 
     def _build_command(self, query: str) -> list[str]:
+        """生成 ddgr 参数列表；extra_args 经 shlex 拆分而非 shell 执行。"""
         cmd = [self.ddgr_path, "--json", "--noua"]
         for arg in shlex.split(self.extra_args):
             if arg not in cmd:
@@ -98,6 +109,7 @@ class DDGRProvider:
         return cmd
 
     def search(self, query: str) -> list[SearchResult]:
+        """调用 ddgr 并将其 JSON 数组映射为搜索结果；永久命令错误直接抛出。"""
         cmd = self._build_command(query)
         result = None
         for attempt in range(2):
@@ -120,6 +132,7 @@ class DDGRProvider:
         return results
 
     def _parse_output(self, raw: str) -> list[SearchResult]:
+        """从 stdout 中首个 JSON 数组起始位置解析结果，忽略缺 URL/标题条目。"""
         raw = raw.strip()
         start = raw.find("[")
         if start == -1:

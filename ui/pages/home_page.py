@@ -22,6 +22,8 @@ _FEATURE_ENTRIES = [
 
 
 class _DiscoverySignals(QObject):
+    """影视目录任务完成时返回代次、分类和两组目录数据。"""
+
     finished = Signal(int, str, object, object)
 
 
@@ -29,12 +31,14 @@ class _DiscoveryTask(QRunnable):
     """后台读取真实热门/最新目录，不在 UI 线程发起 HTTP 请求。"""
 
     def __init__(self, generation: int, category: str) -> None:
+        """记录本次目录查询的代次和分类，以便主线程识别过期结果。"""
         super().__init__()
         self.generation = generation
         self.category = category
         self.signals = _DiscoverySignals()
 
     def run(self) -> None:
+        """在线程池请求热门和最新条目，并通过信号回传结果或空列表。"""
         try:
             from core.metadata.tmdb_provider import TMDbProvider
 
@@ -48,11 +52,14 @@ class _DiscoveryTask(QRunnable):
 
 
 class HomePage(QWidget):
+    """首页搜索/导航入口、最近观看列表、目录发现区和工具状态展示。"""
+
     search_requested = Signal(str)
     navigate_requested = Signal(str)
     continue_requested = Signal(str, int, int)
 
     def __init__(self, parent=None) -> None:
+        """创建单线程目录池并延迟安排工具探测和初始目录查询。"""
         super().__init__(parent)
         self.setObjectName("home_page")
         self._discovery_pool = QThreadPool(self)
@@ -65,6 +72,7 @@ class HomePage(QWidget):
         QTimer.singleShot(0, lambda: self.refresh_discovery("all"))
 
     def _build_ui(self) -> None:
+        """构建首页各卡片、分类按钮和工具链状态区。"""
         root = QVBoxLayout(self)
         root.setContentsMargins(48, 44, 48, 44)
         root.setSpacing(28)
@@ -108,6 +116,7 @@ class HomePage(QWidget):
         root.addStretch(1)
 
     def _make_recent_card(self) -> QFrame:
+        """创建最近观看卡片并填入从本地历史读取的项目。"""
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
@@ -121,6 +130,7 @@ class HomePage(QWidget):
         return card
 
     def _fill_recent(self) -> None:
+        """将最近观看记录转换为按钮；点击时发出继续观看信号。"""
         recent = self._recent_watches()
         if not recent:
             empty = QLabel("暂无观看记录")
@@ -143,6 +153,7 @@ class HomePage(QWidget):
             self.recent_layout.addWidget(btn)
 
     def _make_feature_card(self) -> QFrame:
+        """依据功能入口配置创建导航按钮卡片。"""
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
@@ -210,6 +221,7 @@ class HomePage(QWidget):
 
     def _on_discovery_finished(self, generation: int, category: str,
                                popular: list, latest: list) -> None:
+        """仅渲染最新代次的目录结果，防止过期响应覆盖当前分类。"""
         if generation != self._discovery_generation:
             return
         self._clear_layout(self.popular_layout)
@@ -223,6 +235,7 @@ class HomePage(QWidget):
 
     @staticmethod
     def _clear_layout(layout) -> None:
+        """保留布局首项标题，移除并延迟销毁其余子控件。"""
         while layout.count() > 1:
             item = layout.takeAt(1)
             widget = item.widget()
@@ -230,6 +243,7 @@ class HomePage(QWidget):
                 widget.deleteLater()
 
     def _render_discovery_items(self, layout, items: list[dict]) -> None:
+        """将最多六条目录记录渲染为触发搜索的按钮。"""
         if not items:
             empty = QLabel("暂无可展示内容")
             empty.setObjectName("card_subtitle")

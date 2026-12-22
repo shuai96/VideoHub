@@ -1,4 +1,8 @@
-"""SQLAlchemy 模型：搜索记录/作品/剧集/资源/观看进度。"""
+"""SQLite 数据层的 SQLAlchemy 模型及按需初始化的引擎、会话工厂。
+
+作品、剧集、资源及观看进度分别存储；扩展元数据单独保存在
+``metadata_records``，避免将第三方字段混入作品主表。
+"""
 from __future__ import annotations
 
 from sqlalchemy import (
@@ -11,10 +15,14 @@ from app.config import settings
 
 
 class Base(DeclarativeBase):
+    """所有 ORM 表模型共用的 SQLAlchemy 声明式基类。"""
+
     pass
 
 
 class SearchRecord(Base):
+    """一次搜索记录；创建时间用于按时间倒序读取搜索历史。"""
+
     __tablename__ = "search_records"
     id = Column(Integer, primary_key=True, autoincrement=True)
     query = Column(String(255), nullable=False, index=True)
@@ -22,6 +30,8 @@ class SearchRecord(Base):
 
 
 class WorkRecord(Base):
+    """影视作品主记录，以标题唯一标识，并保存基础作品信息。"""
+
     __tablename__ = "works"
     id = Column(Integer, primary_key=True, autoincrement=True)
     title = Column(String(255), nullable=False, index=True)
@@ -36,7 +46,8 @@ class WorkRecord(Base):
 
 
 class MetadataRecord(Base):
-    """独立保存元数据 Provider 的扩展字段，避免破坏既有作品表结构。"""
+    """与作品一对一关联的元数据扩展字段，以 JSON 文本保存载荷。"""
+
     __tablename__ = "metadata_records"
     id = Column(Integer, primary_key=True, autoincrement=True)
     work_id = Column(Integer, ForeignKey("works.id"), nullable=False, unique=True, index=True)
@@ -46,6 +57,8 @@ class MetadataRecord(Base):
 
 
 class EpisodeRecord(Base):
+    """作品中的一集；作品、季号和集号的组合具有唯一性。"""
+
     __tablename__ = "episodes"
     id = Column(Integer, primary_key=True, autoincrement=True)
     work_id = Column(Integer, ForeignKey("works.id"), nullable=False, index=True)
@@ -56,6 +69,8 @@ class EpisodeRecord(Base):
 
 
 class ResourceRecord(Base):
+    """某集的一个播放来源及其解析状态、线路和时长信息。"""
+
     __tablename__ = "resources"
     id = Column(Integer, primary_key=True, autoincrement=True)
     episode_id = Column(Integer, ForeignKey("episodes.id"), nullable=False, index=True)
@@ -69,6 +84,8 @@ class ResourceRecord(Base):
 
 
 class FavoriteRecord(Base):
+    """作品收藏关系；每个作品最多对应一条收藏记录。"""
+
     __tablename__ = "favorites"
     id = Column(Integer, primary_key=True, autoincrement=True)
     work_id = Column(Integer, ForeignKey("works.id"), nullable=False, unique=True, index=True)
@@ -76,6 +93,8 @@ class FavoriteRecord(Base):
 
 
 class WatchProgress(Base):
+    """每集唯一的播放进度快照，包含播放位置、总时长和更新时间。"""
+
     __tablename__ = "watch_progress"
     id = Column(Integer, primary_key=True, autoincrement=True)
     episode_id = Column(Integer, ForeignKey("episodes.id"), nullable=False, index=True)
@@ -90,6 +109,7 @@ SessionLocal = None
 
 
 def get_engine():
+    """按需创建并缓存 SQLite 引擎，同时确保数据库所需目录存在。"""
     global _engine
     if _engine is None:
         settings.ensure_dirs()
@@ -101,6 +121,7 @@ def get_engine():
 
 
 def get_session():
+    """创建一个新的 ORM 会话；会话工厂在首次调用时初始化。"""
     global SessionLocal
     if SessionLocal is None:
         SessionLocal = sessionmaker(bind=get_engine(), expire_on_commit=False)
@@ -108,4 +129,5 @@ def get_session():
 
 
 def init_db() -> None:
+    """按当前模型定义创建尚不存在的数据库表。"""
     Base.metadata.create_all(bind=get_engine())

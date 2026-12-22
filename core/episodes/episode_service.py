@@ -1,4 +1,4 @@
-"""整合搜索+解析结果 → Work。去重、按集数排序、完整度检测。
+"""整合搜索线索与已解析资源，生成作品/剧集模型并计算单季完整度。
 
 红线：
 - 预期集数只来自作品元数据，不用搜索网页数量推测。
@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 
 class EpisodeService:
+    """按作品标题与可选别名筛选资源，并汇总元数据和分集线路。"""
+
     def __init__(self, title: str, aliases: list[str] | None = None) -> None:
         # 用核心剧名（剥离「全集/22集/在线观看」等搜索修饰词）做匹配与显示，
         # 否则整条查询作为剧名会让所有搜索结果都被判为不相关。
@@ -27,11 +29,13 @@ class EpisodeService:
         self.aliases = aliases or []
 
     def is_relevant(self, text: str) -> bool:
+        """忽略空白和标点后做包含匹配；不在此处推断标题的语义等价关系。"""
         norm = _normalize(text)
         return any(_normalize(name) and _normalize(name) in norm
                    for name in [self.title] + self.aliases)
 
     def infer_expected_episodes(self, works: list[SearchResult]) -> int | None:
+        """仅从相关作品类结果的明确季集提示中取得预期集数。"""
         for r in works:
             if r.category != ResultCategory.WORK or not self.is_relevant(r.title):
                 continue
@@ -41,6 +45,7 @@ class EpisodeService:
         return None
 
     def infer_metadata(self, works: list[SearchResult]) -> dict:
+        """从相关作品结果的标题与摘要补充可直接识别的年份、简介、地区。"""
         meta: dict = {}
         for r in works:
             if r.category != ResultCategory.WORK or not self.is_relevant(r.title):
@@ -59,6 +64,11 @@ class EpisodeService:
 
     def build_work(self, search_results: list[SearchResult],
                    parsed_resources: list[ParsedResource]) -> Work:
+        """先按作品筛选，再把可播放且集号已知的资源聚合到 Work。
+
+        播放列表展开条目的标题可能不含作品名，因此这类条目使用其来源已筛选
+        的前提；普通页面仍按标题再次过滤，以减少同名作品带来的误归类。
+        """
         relevant = [r for r in search_results if self.is_relevant(f"{r.title} {r.snippet}")]
         works_meta = [r for r in relevant if r.category == ResultCategory.WORK]
         meta = self.infer_metadata(works_meta)
@@ -95,6 +105,7 @@ class EpisodeService:
         return work
 
     def completeness(self, work: Work, season: int | None = None) -> CompletenessReport:
+        """统计指定季的已发现/可播放剧集；缺集仅以作品元数据的预期数为准。"""
         if season is None:
             season = work.first_season if work.first_season is not None else 1
         eps = [e for e in work.episodes.values() if e.season == season]

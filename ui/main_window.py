@@ -38,6 +38,12 @@ NAV_ITEMS = [
 
 
 class _SearchSignals(QObject):
+    """工作线程向 Qt 主线程回传搜索及资源验证状态的信号集合。
+
+    结果信号携带任务代次，接收端据此忽略已过期任务的迟到结果。
+    """
+
+    # 结束信号传递搜索结果对象；失败信号传递用于界面提示的错误文本。
     finished = Signal(int, object)
     failed = Signal(int, str)
     progress = Signal(int, str)
@@ -49,6 +55,7 @@ class _SearchTask(QRunnable):
     """在线程池执行「搜索+可播放验证循环」，结果通过 Qt signal 回到 UI 线程。"""
 
     def __init__(self, query: str, generation: int) -> None:
+        """创建一次搜索任务；代次用于忽略已过期任务的迟到信号。"""
         super().__init__()
         self.query = query
         self.generation = generation
@@ -56,9 +63,11 @@ class _SearchTask(QRunnable):
         self.signals = _SearchSignals()
 
     def cancel(self) -> None:
+        """设置协作式取消标记，供搜索服务在网络/处理阶段检查。"""
         self.cancel_event.set()
 
     def run(self) -> None:
+        """在线程池运行搜索，并通过信号传递进度、结果或异常。"""
         try:
             from core.search.search_service import SearchService
             outcome = SearchService().search_playable(
@@ -84,6 +93,7 @@ class _DetailTask(QRunnable):
 
     def __init__(self, title: str, results: list[SearchResult], generation: int,
                  parsed: list | None = None) -> None:
+        """保存详情解析输入；可复用搜索阶段已验证的解析结果。"""
         super().__init__()
         self.title = title
         self.results = results
@@ -92,6 +102,7 @@ class _DetailTask(QRunnable):
         self.signals = _SearchSignals()
 
     def run(self) -> None:
+        """整理真实搜索结果为作品详情，补充元数据并尽力保存本地记录。"""
         try:
             from core.episodes.episode_service import EpisodeService
             from core.models import ResultCategory
@@ -128,7 +139,10 @@ class _DetailTask(QRunnable):
 
 
 class MainWindow(QMainWindow):
+    """应用主窗口，负责页面组装、导航以及后台任务与页面之间的协调。"""
+
     def __init__(self) -> None:
+        """初始化共享状态、线程池和页面，并建立窗口级任务状态。"""
         super().__init__()
         self.setWindowTitle("VideoSearch — 全网视频搜索中心")
         self.resize(settings.window_width, settings.window_height)
@@ -169,6 +183,7 @@ class MainWindow(QMainWindow):
             self.topbar.show()
 
     def _build_ui(self) -> None:
+        """构建侧边导航、顶部搜索栏和常驻页面栈。"""
         central = QWidget()
         self.setCentralWidget(central)
         root = QHBoxLayout(central)
@@ -275,15 +290,18 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.pages["home"])
 
     def _add_page(self, key: str, widget: QWidget) -> None:
+        """将页面加入键控映射和堆叠容器。"""
         self.pages[key] = widget
         self.stack.addWidget(widget)
 
     def _on_nav_clicked(self) -> None:
+        """把导航按钮点击转换为对应页面键并交给 ``navigate``。"""
         btn = self.sender()
         if isinstance(btn, QPushButton):
             self.navigate(btn.objectName().replace("nav_", "", 1))
 
     def navigate(self, key: str) -> None:
+        """切换到已注册页面；进入个人中心时刷新其中的本地列表。"""
         page = self.pages.get(key)
         btn = self.nav_buttons.get(key)
         if page is None or btn is None:
@@ -301,11 +319,13 @@ class MainWindow(QMainWindow):
             btn.setChecked(True)
 
     def _on_top_search(self) -> None:
+        """读取顶部输入框内容，非空时提交搜索。"""
         query = self.top_input.text().strip()
         if query:
             self._on_home_search(query)
 
     def _on_home_search(self, query: str) -> None:
+        """处理首页搜索请求；有查询词时同步顶部输入框并启动搜索。"""
         if query:
             self.top_input.setText(query)
             self.navigate("detail")
@@ -314,6 +334,7 @@ class MainWindow(QMainWindow):
             self.top_input.setFocus()
 
     def _on_search_requested(self, query: str) -> None:
+        """以短单次定时器调度搜索，保存当前待处理查询词。"""
         if self._search_timer is None:
             self._search_timer = QTimer(self)
             self._search_timer.setSingleShot(True)
@@ -322,6 +343,7 @@ class MainWindow(QMainWindow):
         self._search_timer.start(30)
 
     def _do_search(self) -> None:
+        """记录查询、作废旧任务代次并在线程池启动新搜索任务。"""
         query = self._pending_query
         if not query:
             return
@@ -351,6 +373,7 @@ class MainWindow(QMainWindow):
         self._search_pool.start(task)
 
     def _cancel_search(self) -> None:
+        """请求活动搜索取消并推进代次，使后续迟到信号不再更新界面。"""
         if self._active_search_task is None:
             return
         self._active_search_task.cancel()
@@ -360,20 +383,24 @@ class MainWindow(QMainWindow):
         self.detail_page.set_lookup_status("已请求取消搜索；正在结束当前网络请求…")
 
     def _on_search_progress(self, generation: int, message: str) -> None:
+        """仅将当前搜索代次的进度消息显示在详情页。"""
         if generation == self._search_generation:
             self.detail_page.set_lookup_status(message)
 
     def _on_verified_results(self, generation: int, results: list[SearchResult]) -> None:
+        """仅更新当前搜索任务已验证资源的计数。"""
         if generation == self._search_generation:
             # 只统计已验证成功的页面，不在独立搜索页展示候选结果。
             self.detail_page.set_verified_count(len(results))
 
     def _on_validation_progress(self, generation: int, done: int,
                                 total: int, success: int) -> None:
+        """将当前搜索的候选验证进度转发给详情页。"""
         if generation == self._search_generation:
             self.detail_page.set_validation_progress(done, total, success)
 
     def _on_search_finished(self, generation: int, outcome) -> None:
+        """接收当前搜索结果；存在上下文时另起后台详情构建任务。"""
         if generation != self._search_generation:
             return
         logger.info("UI 搜索完成：%d 个可播放源（探测 %d 条候选）",
@@ -396,6 +423,7 @@ class MainWindow(QMainWindow):
         self._search_pool.start(task)
 
     def _on_search_failed(self, generation: int, message: str) -> None:
+        """展示当前搜索任务的错误，并清理活动任务与取消按钮状态。"""
         if generation != self._search_generation:
             return
         self._active_search_task = None
@@ -403,6 +431,7 @@ class MainWindow(QMainWindow):
         self.detail_page.show_lookup_error(message)
 
     def _on_detail_finished(self, generation: int, work: Work) -> None:
+        """接受当前详情任务结果，更新共享作品状态并刷新本地列表。"""
         if generation != self._detail_generation:
             return
         self._current_work = work
@@ -415,6 +444,7 @@ class MainWindow(QMainWindow):
             )
 
     def _on_detail_failed(self, generation: int, message: str) -> None:
+        """展示当前详情解析任务的错误信息。"""
         if generation != self._detail_generation:
             return
         self.detail_page.show_lookup_error(message)
@@ -422,6 +452,7 @@ class MainWindow(QMainWindow):
         self.detail_page.completeness_label.setText(message)
 
     def _on_continue_watching(self, title: str, season: int, number: int) -> None:
+        """从本地历史恢复作品，并切换到播放器继续指定剧集。"""
         try:
             from database import repository as repo
             work = repo.load_work(title)
@@ -438,10 +469,12 @@ class MainWindow(QMainWindow):
             self.navigate("detail")
 
     def _on_play_requested(self, season: int, number: int) -> None:
+        """响应详情/剧集页播放信号，导航到播放器并播放指定集。"""
         self.navigate("player")
         self.player_page.play_episode(season, number)
 
     def closeEvent(self, event) -> None:
+        """关闭前停止播放、请求取消搜索，并最多等待线程池五秒。"""
         try:
             self.player_page.stop_playback()
             if self._active_search_task is not None:
@@ -503,6 +536,7 @@ def _ensure_embeddable_platform() -> None:
 
 
 def run_app(log_level: str | None = None, log_commands: bool | None = None) -> None:
+    """执行应用启动、单实例检测、主题加载和 Qt 事件循环。"""
     from app.bootstrap import bootstrap
 
     bootstrap(log_level=log_level, log_commands=log_commands)
@@ -529,6 +563,7 @@ def run_app(log_level: str | None = None, log_commands: bool | None = None) -> N
     window = MainWindow()
 
     def _activate() -> None:
+        """响应本地服务器的新连接，将已有窗口恢复并置于前台。"""
         conn = server.nextPendingConnection()
         window.showNormal()
         window.raise_()

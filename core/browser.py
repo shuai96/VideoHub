@@ -29,7 +29,11 @@ _BROWSER_NAMES = (
 
 
 def browser_proxy() -> str | None:
-    """读取当前环境代理并转换为 Chrome/Playwright 可用格式。"""
+    """按 HTTPS、ALL、HTTP 的优先级读取代理并转换为浏览器参数格式。
+
+    无效或不支持的变量只记录告警并继续尝试后续变量；凭据和代理地址原样
+    保留，返回值供 Playwright ``proxy.server`` 使用。
+    """
     for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
                  "HTTP_PROXY", "http_proxy"):
         value = (os.environ.get(name) or "").strip()
@@ -51,7 +55,7 @@ def browser_proxy() -> str | None:
 
 
 def find_browser_executable() -> str | None:
-    """定位可用的 Chrome/Chromium/Edge 可执行文件。"""
+    """按显式配置、PATH 和常见安装位置的顺序寻找浏览器可执行文件。"""
     configured = str(getattr(settings, "chrome_path", "") or "").strip()
     if configured:
         candidate = Path(configured).expanduser()
@@ -91,7 +95,11 @@ def find_browser_executable() -> str | None:
 
 
 def playwright_launch_kwargs() -> dict:
-    """Playwright Chromium/Chrome 启动参数：反自动化特征 + 代理 + 系统浏览器。"""
+    """构造 Chromium 启动参数，并按需附加系统浏览器路径和代理。
+
+    此处不启动浏览器；实际启动错误由调用方捕获处理。参数中的默认值适用于
+    采集和搜索共用场景，调用方可在启动后另行配置浏览器上下文。
+    """
     kwargs: dict = {
         "headless": True,
         "ignore_default_args": ["--enable-automation"],

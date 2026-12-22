@@ -6,7 +6,10 @@ from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 
 class PlaceholderPage(QWidget):
+    """呈现功能名称、规划阶段和简短说明的静态占位页面。"""
+
     def __init__(self, title: str, description: str, phase: str = "P2", parent=None) -> None:
+        """依据传入文案构建占位卡片，不创建额外交互或数据状态。"""
         super().__init__(parent)
         self.setObjectName("placeholder_page")
         root = QVBoxLayout(self)

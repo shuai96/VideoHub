@@ -10,6 +10,8 @@ from typing import Protocol, runtime_checkable
 
 @runtime_checkable
 class PlayerBackend(Protocol):
+    """UI 所需的后端契约；外部默认播放器可实现接口但明确不支持控制。"""
+
     supports_controls: bool
 
     @property

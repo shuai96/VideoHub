@@ -18,9 +18,12 @@ _API = "https://api.themoviedb.org/3"
 
 
 class TMDbProvider:
+    """TMDb v3 API 的同步适配器，只读作品目录和作品详情。"""
+
     name = "tmdb"
 
     def __init__(self, token: str | None = None) -> None:
+        """优先采用显式传入的 token；未传入时才读取应用密钥配置。"""
         self.token = token if token is not None else get_tmdb_access_token()
         self.timeout = httpx.Timeout(settings.metadata_timeout)
 
@@ -29,6 +32,7 @@ class TMDbProvider:
         return bool(self.token)
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """发起单次 JSON GET；未配置凭据时不创建客户端或发送请求。"""
         if not self.token:
             return {}
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
@@ -109,6 +113,7 @@ class TMDbProvider:
         return normalized[:max(1, min(limit, 20))]
 
     def details(self, media_type: str, item_id: int) -> dict[str, Any]:
+        """读取单个电影或电视剧详情，并请求附带演职员信息。"""
         if media_type not in {"movie", "tv"}:
             raise ValueError("TMDb media_type must be movie or tv")
         return self._get(f"/{media_type}/{item_id}", {"append_to_response": "credits"})
