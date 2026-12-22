@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.models import Episode, Work
-from core.player.mpv_player import MpvPlayer
+from core.player.factory import create_player
 from ui.app_state import AppState
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ class PlayerPage(QWidget):
         super().__init__(parent)
         self.setObjectName("player_page")
         self.state = state
-        self.player = MpvPlayer()
+        self.player = create_player()
         self._work: Work | None = None
         self._current: tuple[int, int] | None = None
         self._current_url: str | None = None
@@ -238,6 +238,16 @@ class PlayerPage(QWidget):
             started = self.player.start(resource.url, start_time=start_time, use_ytdl=True)
 
         if started:
+            if not self.player.supports_controls:
+                # 最终降级为系统默认应用时明确告知用户，不伪装为应用内播放器。
+                self.video_placeholder.setText(
+                    "已交给系统默认应用打开\n\n外部播放器不支持 VideoHub 内的进度、线路切换和自动连播。"
+                )
+                self.video_placeholder.show()
+                self._set_controls_enabled(False)
+                self._progress_timer.stop()
+                return
+            self._set_controls_enabled(True)
             self._progress_timer.start(1000)
             self.play_pause_btn.setText("⏸ 暂停")
             self.speed_btn.setText(f"{self.player.speed:g}x")
@@ -251,6 +261,16 @@ class PlayerPage(QWidget):
             self._current_url = None
             self.video_placeholder.setText("MPV 启动失败\n请检查 mpv 是否安装、播放地址是否有效")
             self.video_placeholder.show()
+
+    def _set_controls_enabled(self, enabled: bool) -> None:
+        """根据当前后端能力启停控件，避免外部播放器模式出现无效操作。"""
+        for widget in (
+            self.prev_btn, self.play_pause_btn, self.next_btn, self.speed_btn,
+            self.resource_combo, self.fullscreen_btn, self.stop_btn,
+            self.favorite_btn, self.volume_slider, self.audio_track_combo,
+            self.subtitle_track_combo, self.auto_next_check, self.seek_slider,
+        ):
+            widget.setEnabled(enabled)
 
     def _on_resource_changed(self, index: int) -> None:
         if index < 0 or index >= len(self._current_resources) or not self._current:
