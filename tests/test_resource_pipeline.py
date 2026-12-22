@@ -90,6 +90,9 @@ def test_build_work_trusts_playlist_resources():
                        playable=True, raw={"from_playlist": True}),
         # 干扰项：非合集来源且剧名不符，应被过滤。
         ParsedResource(url="bad", title="夜行法医 第3集", episode=3, season=1, playable=True),
+        # 未通过 yt-dlp 验证的页面不能进入详情页或播放线路。
+        ParsedResource(url="unverified", title="不死法医 第02集", episode=2,
+                       season=1, playable=False),
     ]
     work = EpisodeService("不死法医").build_work([], resources)
     assert set(work.episodes) == {(1, 1)}
