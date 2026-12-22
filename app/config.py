@@ -27,9 +27,14 @@ class Settings(BaseSettings):
     search_timeout: int = Field(default=30, ge=5)
     search_max_results: int = Field(default=20, ge=1, le=100)
     fallback_search_enabled: bool = Field(default=True)
+    # 可播放验证循环：最多探测的视频候选条数（资讯/作品不计数）
+    search_max_candidates: int = Field(default=600, ge=1, le=2000)
 
-    # 解析
-    ytdlp_path: str = Field(default="yt-dlp")
+    # 解析：优先 venv 内的 yt-dlp（通常比系统版新，提取器修复更全）
+    ytdlp_path: str = Field(default_factory=lambda: (
+        str(PROJECT_ROOT / ".venv" / "bin" / "yt-dlp")
+        if (PROJECT_ROOT / ".venv" / "bin" / "yt-dlp").exists() else "yt-dlp"
+    ))
     parse_timeout: int = Field(default=60, ge=10)
     max_parse_workers: int = Field(default=4, ge=1, le=16)
 
@@ -41,6 +46,13 @@ class Settings(BaseSettings):
     # UI
     window_width: int = Field(default=1440)
     window_height: int = Field(default=900)
+
+    # 日志：级别开关（CLI --log-level / 环境变量 VIDEO_SEARCH_LOG_LEVEL / 设置页）
+    log_level: str = Field(default="INFO")
+    log_commands: bool = Field(default=True)      # 是否打印每次执行的命令与结果
+    log_output_limit: int = Field(default=2000, ge=0)  # INFO 级别输出截断长度，0=不截断
+    log_file_enabled: bool = Field(default=True)
+    log_file_level: str = Field(default="DEBUG")  # 文件保留全量，便于事后排查
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

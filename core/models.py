@@ -27,6 +27,7 @@ class Platform(str, Enum):
     IQIYI = "iqiyi"
     YOUKU = "youku"
     MGTV = "mgtv"
+    CCTV = "cctv"
     SOGOU = "sogou"
     BAIDU = "baidu"
     OTHER = "other"
@@ -37,8 +38,8 @@ class Platform(str, Enum):
             Platform.BILIBILI: "哔哩哔哩", Platform.YOUTUBE: "YouTube",
             Platform.TENCENT: "腾讯视频", Platform.IQIYI: "爱奇艺",
             Platform.YOUKU: "优酷", Platform.MGTV: "芒果TV",
-            Platform.SOGOU: "搜狗视频", Platform.BAIDU: "百度",
-            Platform.OTHER: "其他",
+            Platform.CCTV: "央视网", Platform.SOGOU: "搜狗视频",
+            Platform.BAIDU: "百度", Platform.OTHER: "其他",
         }[self]
 
 
@@ -137,6 +138,15 @@ class Work:
 
     def sorted_episodes(self) -> list[Episode]:
         return sorted(self.episodes.values(), key=lambda e: (e.season, e.number))
+
+    def season_numbers(self) -> list[int]:
+        """实际解析到的季号，不假定存在第 1 季。"""
+        return sorted({e.season for e in self.episodes.values()})
+
+    @property
+    def first_season(self) -> int | None:
+        numbers = self.season_numbers()
+        return numbers[0] if numbers else None
 
 
 @dataclass

@@ -86,3 +86,24 @@ QPushButton#control_button:hover { background-color: #8B7CFF; color: #FFFFFF; }
 QSlider::groove:horizontal { background-color: #2A2B38; height: 6px; border-radius: 3px; }
 QSlider::sub-page:horizontal { background-color: #8B7CFF; border-radius: 3px; }
 QSlider::handle:horizontal { background-color: #8B7CFF; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }
+
+/* 表单控件：季选择 / 日志级别 / 命令日志开关 / 截断长度 */
+QComboBox, QSpinBox {
+    background-color: #20212B; color: #F4F4F7; border: 1px solid #35364A;
+    border-radius: 8px; padding: 6px 10px; min-height: 22px;
+}
+QComboBox:hover, QSpinBox:hover { border: 1px solid #8B7CFF; }
+QComboBox::drop-down { border: none; width: 20px; }
+QComboBox QAbstractItemView {
+    background-color: #20212B; color: #F4F4F7; border: 1px solid #35364A;
+    selection-background-color: #8B7CFF; selection-color: #FFFFFF; outline: none;
+}
+QSpinBox::up-button, QSpinBox::down-button {
+    background-color: #2A2B38; border: none; width: 16px;
+}
+QCheckBox { color: #F4F4F7; spacing: 8px; }
+QCheckBox::indicator {
+    width: 16px; height: 16px; border-radius: 4px;
+    border: 1px solid #35364A; background-color: #20212B;
+}
+QCheckBox::indicator:checked { background-color: #8B7CFF; border: 1px solid #8B7CFF; }

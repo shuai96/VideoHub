@@ -1,16 +1,14 @@
 """主窗口：左侧导航 + 顶部搜索 + 内容栈。
 
-设计要点：
-- 单实例保护：重复启动只激活已有窗口，绝不开第二个（QLocalServer）。
-- 搜索用 QTimer 延迟调度，不用 QThread，规避线程生命周期问题。
-- 导航按钮从 sender().objectName() 解析 key，避开 lambda 闭包。
+搜索任务在 QThreadPool 后台执行，避免 yt-dlp 网络解析阻塞 Qt 主线程。
 """
 from __future__ import annotations
 
 import logging
 import sys
+from threading import Event
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit,
@@ -18,11 +16,12 @@ from PySide6.QtWidgets import (
 )
 
 from app.config import PROJECT_ROOT, settings
-from core.models import Work
+from core.models import SearchResult, Work
 from ui.app_state import AppState
 from ui.pages.detail_page import DetailPage
 from ui.pages.episode_page import EpisodePage
 from ui.pages.home_page import HomePage
+from ui.pages.library_page import LibraryPage
 from ui.pages.placeholder_page import PlaceholderPage
 from ui.pages.player_page import PlayerPage
 from ui.pages.search_page import SearchPage
@@ -43,6 +42,88 @@ NAV_ITEMS = [
 ]
 
 
+class _SearchSignals(QObject):
+    finished = Signal(int, object)
+    failed = Signal(int, str)
+    progress = Signal(int, str)
+    verified_results = Signal(int, object)
+    validation_progress = Signal(int, int, int, int)
+
+
+class _SearchTask(QRunnable):
+    """在线程池执行「搜索+可播放验证循环」，结果通过 Qt signal 回到 UI 线程。"""
+
+    def __init__(self, query: str, generation: int) -> None:
+        super().__init__()
+        self.query = query
+        self.generation = generation
+        self.cancel_event = Event()
+        self.signals = _SearchSignals()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
+    def run(self) -> None:
+        try:
+            from core.search.search_service import SearchService
+            outcome = SearchService().search_playable(
+                self.query,
+                progress_cb=lambda msg: self.signals.progress.emit(self.generation, msg),
+                cancel_event=self.cancel_event,
+                results_cb=lambda rows: self.signals.verified_results.emit(self.generation, rows),
+                validation_progress_cb=lambda done, total, success: self.signals.validation_progress.emit(
+                    self.generation, done, total, success
+                ),
+            )
+            self.signals.finished.emit(self.generation, outcome)
+        except Exception as exc:
+            logger.exception("搜索任务失败")
+            self.signals.failed.emit(self.generation, str(exc))
+
+
+class _DetailTask(QRunnable):
+    """从真实搜索结果解析剧集，不构造虚拟资源。
+
+    搜索阶段已验证过的解析结果直接复用，避免重复 yt-dlp 解析。
+    """
+
+    def __init__(self, title: str, results: list[SearchResult], generation: int,
+                 parsed: list | None = None) -> None:
+        super().__init__()
+        self.title = title
+        self.results = results
+        self.generation = generation
+        self.parsed = parsed
+        self.signals = _SearchSignals()
+
+    def run(self) -> None:
+        try:
+            from core.episodes.episode_service import EpisodeService
+            from core.models import ResultCategory
+            from core.parser.resource_parser import parse_resources
+
+            service = EpisodeService(self.title)
+            if self.parsed is not None:
+                parsed = self.parsed
+            else:
+                targets = [
+                    r for r in self.results
+                    if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
+                    and service.is_relevant(f"{r.title} {r.snippet}")
+                ]
+                parsed = parse_resources([r.url for r in targets])
+            work = service.build_work(self.results, parsed)
+            try:
+                from database import repository as repo
+                repo.save_work(work)
+            except Exception:
+                logger.exception("后台保存影视作品与剧集失败")
+            self.signals.finished.emit(self.generation, work)
+        except Exception as exc:
+            logger.exception("影视详情解析失败")
+            self.signals.failed.emit(self.generation, str(exc))
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -51,9 +132,38 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1100, 700)
         self.state = AppState(self)
         self._current_work: Work | None = None
+        self._last_outcome = None
         self._search_timer: QTimer | None = None
         self._pending_query = ""
+        self._search_generation = 0
+        self._detail_generation = 0
+        self._active_search_task: _SearchTask | None = None
+        self._search_pool = QThreadPool(self)
+        self._search_pool.setMaxThreadCount(2)
+        self._player_fullscreen = False
         self._build_ui()
+
+    def set_player_fullscreen(self, enabled: bool) -> None:
+        """只切换应用窗口的呈现方式，不重建 MPV 的原生视频窗口。"""
+        if self._player_fullscreen == enabled:
+            return
+        self._player_fullscreen = enabled
+        if enabled:
+            self._player_fullscreen_was_maximized = self.isMaximized()
+            self._player_fullscreen_previous_geometry = self.geometry()
+            self.sidebar.hide()
+            self.topbar.hide()
+            self.showFullScreen()
+        else:
+            if getattr(self, "_player_fullscreen_was_maximized", False):
+                self.showMaximized()
+            else:
+                self.showNormal()
+                previous = getattr(self, "_player_fullscreen_previous_geometry", None)
+                if previous is not None:
+                    self.setGeometry(previous)
+            self.sidebar.show()
+            self.topbar.show()
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -62,8 +172,8 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # 左侧导航
         sidebar = QWidget()
+        self.sidebar = sidebar
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(220)
         nav_layout = QVBoxLayout(sidebar)
@@ -95,13 +205,13 @@ class MainWindow(QMainWindow):
         nav_layout.addWidget(nav_container)
         root.addWidget(sidebar)
 
-        # 右侧
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
 
         topbar = QWidget()
+        self.topbar = topbar
         topbar.setObjectName("topbar")
         topbar.setFixedHeight(72)
         top_layout = QHBoxLayout(topbar)
@@ -112,15 +222,21 @@ class MainWindow(QMainWindow):
         self.top_input.setFixedWidth(560)
         self.top_input.returnPressed.connect(self._on_top_search)
         top_layout.addWidget(self.top_input)
+        self.cancel_search_button = QPushButton("取消搜索")
+        self.cancel_search_button.setObjectName("control_button")
+        self.cancel_search_button.setEnabled(False)
+        self.cancel_search_button.clicked.connect(self._cancel_search)
+        top_layout.addWidget(self.cancel_search_button)
         top_layout.addStretch(1)
         right_layout.addWidget(topbar)
 
-        # 内容栈
         self.stack = QStackedWidget()
         self.pages: dict[str, QWidget] = {}
 
         home = HomePage()
         home.search_requested.connect(self._on_home_search)
+        home.navigate_requested.connect(self.navigate)
+        self.home_page = home
         self._add_page("home", home)
 
         self.search_page = SearchPage()
@@ -139,9 +255,17 @@ class MainWindow(QMainWindow):
         self.player_page = PlayerPage(self.state)
         self._add_page("player", self.player_page)
 
-        self._add_page("library", PlaceholderPage("影视库", "本地影视库，支持收藏、分类与快速检索。", "P2"))
-        self._add_page("history", PlaceholderPage("观看历史", "记录观看过的影视与进度，支持继续观看。", "P2"))
-        self._add_page("favorites", PlaceholderPage("我的收藏", "收藏的影视作品列表。", "P2"))
+        self.library_page = LibraryPage(self.state, "library")
+        self.library_page.work_opened.connect(lambda: self.navigate("detail"))
+        self._add_page("library", self.library_page)
+
+        self.history_page = LibraryPage(self.state, "history")
+        self.history_page.play_requested.connect(self._on_play_requested)
+        self._add_page("history", self.history_page)
+
+        self.favorites_page = LibraryPage(self.state, "favorites")
+        self.favorites_page.work_opened.connect(lambda: self.navigate("detail"))
+        self._add_page("favorites", self.favorites_page)
         self._add_page("settings", SettingsPage())
 
         right_layout.addWidget(self.stack)
@@ -165,6 +289,10 @@ class MainWindow(QMainWindow):
         if page is None or btn is None:
             return
         self.stack.setCurrentWidget(page)
+        if key in ("library", "history", "favorites"):
+            refresh = getattr(page, "refresh", None)
+            if callable(refresh):
+                refresh()
         if not btn.isChecked():
             btn.setChecked(True)
 
@@ -194,22 +322,112 @@ class MainWindow(QMainWindow):
         query = self._pending_query
         if not query:
             return
-        from core.search.search_service import SearchService
+        logger.info("UI 发起搜索：%s", query)
         try:
-            results = SearchService().search(query)
-            self.search_page.on_results(results)
-        except Exception as exc:
-            logger.exception("搜索失败")
-            self.search_page.on_error(str(exc))
+            from database import repository as repo
+            repo.add_search(query)
+            self.home_page.refresh_recent()
+        except Exception:
+            logger.exception("写入搜索历史失败")
+        if self._active_search_task is not None:
+            self._active_search_task.cancel()
+        self._search_generation += 1
+        generation = self._search_generation
+        self.search_page.status.setText("正在搜索并验证可播放源，找不到会自动翻页继续…")
+        task = _SearchTask(query, generation)
+        task.signals.finished.connect(self._on_search_finished)
+        task.signals.failed.connect(self._on_search_failed)
+        task.signals.progress.connect(self._on_search_progress)
+        task.signals.verified_results.connect(self._on_verified_results)
+        task.signals.validation_progress.connect(self._on_validation_progress)
+        self._active_search_task = task
+        self.cancel_search_button.setEnabled(True)
+        self._search_pool.start(task)
 
-    def _on_open_detail(self, title: str) -> None:
-        """选中影视：先尝试真实搜索结果，构造 Work。"""
-        from core.demo_data import build_work_for_title
+    def _cancel_search(self) -> None:
+        if self._active_search_task is None:
+            return
+        self._active_search_task.cancel()
+        self._search_generation += 1
+        self._active_search_task = None
+        self.cancel_search_button.setEnabled(False)
+        self.search_page.status.setText("已请求取消搜索；正在结束当前网络请求…")
 
-        work = build_work_for_title(title)
+    def _on_search_progress(self, generation: int, message: str) -> None:
+        if generation == self._search_generation:
+            self.search_page.status.setText(message)
+
+    def _on_verified_results(self, generation: int, results: list[SearchResult]) -> None:
+        if generation == self._search_generation:
+            # 这里收到的列表只包含已经解析并确认可播放的页面。
+            self.search_page.on_verified_results(results)
+
+    def _on_validation_progress(self, generation: int, done: int,
+                                total: int, success: int) -> None:
+        if generation == self._search_generation:
+            self.search_page.on_validation_progress(done, total, success)
+
+    def _on_search_finished(self, generation: int, outcome) -> None:
+        if generation != self._search_generation:
+            return
+        logger.info("UI 搜索完成：%d 个可播放源（探测 %d 条候选）",
+                    len(outcome.playable), outcome.examined)
+        self._active_search_task = None
+        self.cancel_search_button.setEnabled(False)
+        self._last_outcome = outcome
+        # 最终列表严格使用验证成功的资源，不展示未验证或验证失败的候选。
+        self.search_page.on_results(
+            list(outcome.playable), examined=outcome.examined,
+            playable_count=len(outcome.playable),
+        )
+
+    def _on_search_failed(self, generation: int, message: str) -> None:
+        if generation != self._search_generation:
+            return
+        self._active_search_task = None
+        self.cancel_search_button.setEnabled(False)
+        self.search_page.on_error(message)
+
+    def _on_open_detail(self, selected: SearchResult) -> None:
+        """只使用当前搜索返回的真实页面构建影视详情。"""
+        if not isinstance(selected, SearchResult):
+            logger.warning("无效的搜索结果，无法打开详情")
+            return
+        title = self.search_page.input.text().strip() or selected.title
+        self.navigate("detail")
+        self.detail_page.title_label.setText(title)
+        self.detail_page.original_label.setText("正在解析真实搜索结果…")
+        self.detail_page.completeness_label.setText("正在识别剧集与可播放资源，请稍候。")
+        self._detail_generation += 1
+        # 用完整上下文（含作品/资讯元数据）构建详情；复用搜索阶段已验证的解析结果。
+        if self._last_outcome is not None:
+            results = list(self._last_outcome.context)
+            parsed = list(self._last_outcome.parsed)
+        else:
+            results = list(self.search_page._results_data)
+            parsed = None
+        task = _DetailTask(title, results, self._detail_generation, parsed=parsed)
+        task.signals.finished.connect(self._on_detail_finished)
+        task.signals.failed.connect(self._on_detail_failed)
+        self._search_pool.start(task)
+
+    def _on_detail_finished(self, generation: int, work: Work) -> None:
+        if generation != self._detail_generation:
+            return
         self._current_work = work
         self.state.set_work(work)
-        self.navigate("detail")
+        self.library_page.refresh()
+        self.favorites_page.refresh()
+        if not work.episodes:
+            self.detail_page.completeness_label.setText(
+                "未从真实搜索结果中识别到剧集。请尝试搜索具体剧名或单集。"
+            )
+
+    def _on_detail_failed(self, generation: int, message: str) -> None:
+        if generation != self._detail_generation:
+            return
+        self.detail_page.original_label.setText("真实资源解析失败")
+        self.detail_page.completeness_label.setText(message)
 
     def _on_play_requested(self, season: int, number: int) -> None:
         self.navigate("player")
@@ -218,6 +436,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         try:
             self.player_page.stop_playback()
+            if self._active_search_task is not None:
+                self._active_search_task.cancel()
+            self._search_pool.waitForDone(5000)
         finally:
             super().closeEvent(event)
 
@@ -225,13 +446,61 @@ class MainWindow(QMainWindow):
 _INSTANCE_KEY = "videosearch_single_instance_7f3a9c"
 
 
-def run_app() -> None:
+def _preload_xcb_deps() -> None:
+    """Qt xcb 插件依赖 libxcb-cursor.so.0。
+
+    系统未安装 libxcb-cursor0 时，预加载项目内置副本（.deps/，来自官方 deb 解包），
+    以 RTLD_GLOBAL 注册其 SONAME，使 libqxcb.so 的依赖得到满足。
+    """
+    import ctypes
+    import ctypes.util
+
+    if ctypes.util.find_library("xcb-cursor"):
+        return
+    bundled = (PROJECT_ROOT / ".deps" / "libxcb-cursor0" / "usr" / "lib"
+               / "x86_64-linux-gnu" / "libxcb-cursor.so.0.0.0")
+    if bundled.exists():
+        try:
+            ctypes.CDLL(str(bundled), mode=ctypes.RTLD_GLOBAL)
+            logger.info("系统缺 libxcb-cursor0，已预加载内置副本：%s", bundled)
+        except OSError as exc:
+            logger.warning("预加载内置 libxcb-cursor 失败：%s", exc)
+    else:
+        logger.warning(
+            "系统缺 libxcb-cursor0 且无内置副本，xcb 可能无法加载。"
+            "可执行：sudo apt install libxcb-cursor0"
+        )
+
+
+def _ensure_embeddable_platform() -> None:
+    """MPV --wid 只能嵌入 X11 窗口，Wayland 原生表面无法嵌入。
+
+    Wayland 会话下强制 Qt 走 Xwayland(xcb)，使视频区成为真实 X11 窗口，
+    MPV 得以嵌入 UI 内播放。用户显式指定 QT_QPA_PLATFORM 时尊重其选择。
+    """
+    import os
+
+    explicit = os.environ.get("QT_QPA_PLATFORM")
+    if explicit:
+        if explicit == "xcb":
+            _preload_xcb_deps()
+        return
+    if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
+        _preload_xcb_deps()
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+        logger.info("Wayland 会话：Qt 改用 xcb(Xwayland)，MPV 将嵌入界面内播放")
+    elif os.environ.get("DISPLAY"):
+        # X11 会话：Qt 默认即 xcb，同样确保依赖齐全
+        _preload_xcb_deps()
+
+
+def run_app(log_level: str | None = None, log_commands: bool | None = None) -> None:
     from app.bootstrap import bootstrap
 
-    bootstrap()
+    bootstrap(log_level=log_level, log_commands=log_commands)
+    _ensure_embeddable_platform()
     app = QApplication(sys.argv)
 
-    # 单实例：重复启动只激活已有窗口
     probe = QLocalSocket()
     probe.connectToServer(_INSTANCE_KEY)
     if probe.waitForConnected(300):

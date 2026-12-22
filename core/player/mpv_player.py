@@ -16,8 +16,23 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from core.command import log_ipc, spawn
 
 logger = logging.getLogger(__name__)
+
+_CONTROL_COMMANDS = {"loadfile", "seek", "set_property", "cycle", "quit", "playlist-clear"}
+
+
+def _mpv_msg_level() -> str:
+    """mpv 自身日志级别跟随应用日志开关。"""
+    level = logging.getLogger().level
+    if level <= logging.DEBUG:
+        return "debug"
+    if level <= logging.INFO:
+        return "info"
+    if level <= logging.WARNING:
+        return "warn"
+    return "error"
 
 
 class MpvPlayer:
@@ -34,38 +49,63 @@ class MpvPlayer:
         self._volume = settings.default_volume
         self._speed = settings.default_speed
 
-    def start(self, url: str, start_time: float = 0.0) -> bool:
+    @staticmethod
+    def _input_url(url: str, use_ytdl: bool) -> str:
+        """让 MPV 的 yt-dlp hook 解析网页，而不是要求调用方提供媒体直链。"""
+        if use_ytdl and not url.startswith("ytdl://"):
+            return f"ytdl://{url}"
+        return url
+
+    def start(self, url: str, start_time: float = 0.0,
+              use_ytdl: bool = False) -> bool:
         self.stop()
         self.socket_path = str(Path(tempfile.gettempdir()) / f"videosearch_mpv_{os.getpid()}.sock")
         if os.path.exists(self.socket_path):
             os.unlink(self.socket_path)
+        log_path = str(Path(tempfile.gettempdir()) / f"videohub-mpv-{os.getpid()}.log")
         cmd = [
             self.mpv_path, f"--input-ipc-server={self.socket_path}",
-            "--force-window=yes", "--keep-open=yes", "--no-config",
+            "--force-window=yes", "--keep-open=yes", "--ytdl=yes",
+            # 输入由 Qt 播放页处理，避免 MPV 在嵌入模式下抢走 Esc/F11 等按键。
+            "--input-default-bindings=no", "--input-vo-keyboard=no",
+            f"--log-file={log_path}", f"--msg-level=all={_mpv_msg_level()}",
             f"--volume={self._volume}", f"--speed={self._speed}", "--osd-level=1",
         ]
         if self.headless:
             cmd += ["--vo=null", "--ao=null"]
         if self.wid:
             cmd.append(f"--wid={self.wid}")
+            # 嵌入必须走 X11。vo=x11 不依赖 GPU/EGL，在 Xwayland 下最稳；
+            # 软件输出不支持 vaapi 硬解，显式关闭避免初始化失败。
+            cmd += ["--vo=x11", "--hwdec=no"]
         if start_time > 0:
             cmd.append(f"--start={start_time}")
-        cmd.append(url)
-        logger.info("启动 mpv：%s", " ".join(cmd[:6]) + " ...")
-        try:
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except FileNotFoundError:
-            logger.error("mpv 未安装：%s", self.mpv_path)
+        cmd.append(self._input_url(url, use_ytdl))
+        logger.info("MPV 详细日志：%s", log_path)
+        self.proc = spawn(cmd, label="mpv")
+        if self.proc is None:
+            logger.error("mpv 启动失败：%s", self.mpv_path)
+            self.socket_path = None
             return False
         for _ in range(50):
+            if self.proc.poll() is not None:
+                logger.error("mpv 在 IPC 就绪前退出，返回码：%s", self.proc.returncode)
+                self.stop()
+                return False
             if os.path.exists(self.socket_path):
                 try:
-                    self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    self._sock.connect(self.socket_path)
+                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    sock.connect(self.socket_path)
+                    self._sock = sock
+                    logger.info("mpv IPC 已连接：%s", self.socket_path)
                     return True
                 except OSError:
-                    pass
+                    if self._sock:
+                        self._sock.close()
+                        self._sock = None
             time.sleep(0.1)
+        logger.error("mpv IPC 连接超时：%s", self.socket_path)
+        self.stop()
         return False
 
     def stop(self) -> None:
@@ -81,6 +121,10 @@ class MpvPlayer:
                 self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                try:
+                    self.proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    logger.error("MPV 进程强制终止后仍未退出")
         self.proc = None
         if self.socket_path and os.path.exists(self.socket_path):
             try:
@@ -97,13 +141,15 @@ class MpvPlayer:
     def _command(self, *args: Any) -> dict[str, Any] | None:
         if not self._sock:
             return None
+        level = logging.INFO if args and args[0] in _CONTROL_COMMANDS else logging.DEBUG
         self._request_id += 1
         rid = self._request_id
         payload = json.dumps({"command": list(args), "request_id": rid}) + "\n"
         try:
             self._sock.sendall(payload.encode("utf-8"))
-            self._sock.settimeout(2.0)
-            deadline = time.time() + 2.0
+            # UI 线程上的 IPC 查询必须快速失败，避免网络卡顿时冻结界面。
+            self._sock.settimeout(0.35)
+            deadline = time.time() + 0.35
             while time.time() < deadline:
                 while "\n" in self._buffer:
                     line, self._buffer = self._buffer.split("\n", 1)
@@ -115,18 +161,38 @@ class MpvPlayer:
                     except json.JSONDecodeError:
                         continue
                     if msg.get("request_id") == rid:
+                        log_ipc("mpv", args, msg, level)
                         return msg
                 chunk = self._sock.recv(65536).decode("utf-8", errors="replace")
                 if not chunk:
                     break
                 self._buffer += chunk
         except (OSError, socket.timeout) as exc:
-            logger.debug("IPC 命令失败：%s", exc)
+            logger.warning("IPC 命令失败：%s → %s", list(args), exc)
+        log_ipc("mpv", args, "无响应（超时或连接断开）", level)
         return None
 
     def get_property(self, name: str) -> Any:
         resp = self._command("get_property", name)
         return resp.get("data") if resp and resp.get("error") == "success" else None
+
+    def get_tracks(self) -> list[dict[str, Any]]:
+        """返回 MPV 当前音轨/字幕轨信息。"""
+        tracks = self.get_property("track-list")
+        return tracks if isinstance(tracks, list) else []
+
+    def select_track(self, track_type: str, track_id: int | str | None) -> None:
+        """切换音轨/字幕轨；字幕可传 'no' 关闭。"""
+        if track_type not in ("aid", "sid"):
+            raise ValueError("track_type must be 'aid' or 'sid'")
+        self.set_property(track_type, track_id if track_id is not None else "no")
+
+    def set_mute(self, muted: bool) -> None:
+        self.set_property("mute", bool(muted))
+
+    @property
+    def muted(self) -> bool:
+        return bool(self.get_property("mute"))
 
     def set_property(self, name: str, value: Any) -> None:
         self._command("set_property", name, value)
@@ -174,12 +240,14 @@ class MpvPlayer:
     def toggle_fullscreen(self) -> None:
         self._command("cycle", "fullscreen")
 
-    def load_url(self, url: str, start_time: float = 0.0) -> None:
+    def load_url(self, url: str, start_time: float = 0.0,
+                 use_ytdl: bool = False) -> None:
+        input_url = self._input_url(url, use_ytdl)
         if not self.is_running:
-            self.start(url, start_time)
+            self.start(url, start_time, use_ytdl=use_ytdl)
             return
         self._command("playlist-clear")
-        self._command("loadfile", url, "replace")
+        self._command("loadfile", input_url, "replace")
         if start_time > 0:
             self.set_property("time-pos", start_time)
 

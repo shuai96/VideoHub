@@ -1,12 +1,10 @@
 """全网搜索页：搜索框 + 结果列表（信号驱动，无 QThread）。"""
 from __future__ import annotations
 
-import re
-
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QPushButton, QVBoxLayout, QWidget,
+    QPushButton, QProgressBar, QVBoxLayout, QWidget,
 )
 
 from core.models import ResultCategory, SearchResult
@@ -14,12 +12,12 @@ from core.models import ResultCategory, SearchResult
 
 class SearchPage(QWidget):
     search_requested = Signal(str)
-    open_detail_requested = Signal(str)
+    open_detail_requested = Signal(object)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("search_page")
-        self._item_titles: list[str] = []
+        self._results_data: list[SearchResult] = []
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -47,8 +45,16 @@ class SearchPage(QWidget):
         self.status.setObjectName("page_subtitle")
         root.addWidget(self.status)
 
+        self.validation_progress = QProgressBar()
+        self.validation_progress.setObjectName("search_validation_progress")
+        self.validation_progress.setRange(0, 100)
+        self.validation_progress.setValue(0)
+        self.validation_progress.setFormat("等待验证")
+        self.validation_progress.hide()
+        root.addWidget(self.validation_progress)
+
         self.results = QListWidget()
-        self.results.itemDoubleClicked.connect(self._on_item_double_clicked)
+        self.results.itemClicked.connect(self._on_item_clicked)
         root.addWidget(self.results)
 
     def _on_search_clicked(self) -> None:
@@ -58,7 +64,10 @@ class SearchPage(QWidget):
             return
         self.status.setText(f"正在搜索：{query} ...")
         self.results.clear()
-        self._item_titles = []
+        self._results_data = []
+        self.validation_progress.setRange(0, 0)
+        self.validation_progress.setFormat("正在收集搜索结果…")
+        self.validation_progress.show()
         self.search_requested.emit(query)
 
     def set_query(self, query: str) -> None:
@@ -66,30 +75,63 @@ class SearchPage(QWidget):
         if query:
             self._on_search_clicked()
 
-    def on_results(self, results: list[SearchResult]) -> None:
-        self.status.setText(f"找到 {len(results)} 条结果（双击查看影视详情）")
-        self._item_titles = []
-        for r in results:
+    def on_validation_started(self, total: int) -> None:
+        self.validation_progress.setRange(0, max(1, total))
+        self.validation_progress.setValue(0)
+        self.validation_progress.setFormat("正在验证：%v / %m")
+
+    def on_validation_progress(self, done: int, total: int, success: int) -> None:
+        self.validation_progress.setRange(0, max(1, total))
+        self.validation_progress.setValue(min(done, total))
+        self.validation_progress.setFormat(
+            f"验证进度：{done}/{total} · 可播放 {success} 条"
+        )
+        self.status.setText(
+            f"正在验证视频页面：{done}/{total}，已确认 {success} 条可播放资源。"
+        )
+
+    def on_verified_results(self, results: list[SearchResult]) -> None:
+        """只渲染已经完成验证且确实可播放的结果。"""
+        self.results.clear()
+        self._results_data = list(results)
+        for result in results:
             badge = {
                 ResultCategory.WORK: "作品", ResultCategory.COLLECTION: "合集",
-                ResultCategory.RESOURCE: "资源", ResultCategory.INFO: "资讯",
-            }.get(r.category, "其他")
-            item = QListWidgetItem(f"[{badge}] [{r.platform.label}] {r.title}")
-            item.setToolTip(f"{r.url}\n{r.snippet}")
+                ResultCategory.RESOURCE: "视频", ResultCategory.INFO: "资讯",
+            }.get(result.category, "其他")
+            item = QListWidgetItem(
+                f"[{badge}] [{result.platform.label}] {result.title}  ·  ✓ 已验证可播放"
+            )
+            item.setToolTip(f"{result.url}\n{result.snippet}")
             self.results.addItem(item)
-            self._item_titles.append(_clean_title(r.title))
+
+    def on_results(self, results: list[SearchResult], examined: int | None = None,
+                   playable_count: int | None = None) -> None:
+        self.on_verified_results(results)
+        count = len(results)
+        self.validation_progress.setRange(0, 1)
+        self.validation_progress.setValue(1)
+        self.validation_progress.setFormat(
+            f"验证完成：{examined if examined is not None else count} 个页面 · 成功 {count} 条"
+        )
+        self.validation_progress.show()
+        if count:
+            self.status.setText(
+                f"搜索完成：共验证 {examined if examined is not None else count} 个页面，"
+                f"找到 {count} 个可播放资源；单击结果查看详情。"
+            )
+        else:
+            self.status.setText(
+                f"已验证 {examined if examined is not None else 0} 个页面，"
+                "没有找到可播放资源。可换个剧名或稍后重试。"
+            )
 
     def on_error(self, message: str) -> None:
+        self.validation_progress.hide()
         self.status.setText(f"搜索失败：{message}")
 
-    def _on_item_double_clicked(self, item: QListWidgetItem) -> None:
+    def _on_item_clicked(self, item: QListWidgetItem) -> None:
         row = self.results.row(item)
-        if 0 <= row < len(self._item_titles):
-            self.open_detail_requested.emit(self._item_titles[row])
+        if 0 <= row < len(self._results_data):
+            self.open_detail_requested.emit(self._results_data[row])
 
-
-def _clean_title(title: str) -> str:
-    name = re.split(r"[_—\-|]", title)[0].strip()
-    name = re.sub(r"[（(].*?[)）]", "", name).strip()
-    name = re.sub(r"第?\d+集.*$", "", name).strip()
-    return name or title[:10]

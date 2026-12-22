@@ -3,59 +3,54 @@
 
 用法：
   python main.py search "不死法医" [--parse] [--fallback] [--json PATH]
-  python main.py demo
   python main.py ui
+  python main.py --log-level DEBUG search "不死法医" --parse
 """
 from __future__ import annotations
 
 import argparse
 import json
 import logging
-import sys
 from pathlib import Path
 
-from app.bootstrap import bootstrap
+from app.bootstrap import LOG_LEVEL_CHOICES, bootstrap
 from core.episodes.episode_service import EpisodeService
 from core.models import ParsedResource, ResultCategory
-from core.parser.ytdlp_parser import YTDLPParser
 from core.search.search_service import SearchService
 
 logger = logging.getLogger(__name__)
 
 
 def cmd_search(args: argparse.Namespace) -> None:
-    bootstrap()
+    bootstrap(log_level=_effective_level(args), log_commands=_effective_command_log(args))
     from database import repository as repo
 
     repo.add_search(args.query)
     service = SearchService(force_fallback=args.fallback)
-    results = service.search(args.query)
+    outcome = service.search_playable(
+        args.query, progress_cb=lambda msg: print(f"  … {msg}"))
+    results = outcome.playable
 
-    print(f"\n=== 搜索结果：{len(results)} 条 ===")
+    print(f"\n=== 可播放搜索结果：{len(results)} 条"
+          f"（探测 {outcome.examined} 条视频候选 / {outcome.pages} 页，资讯不计）===")
     for i, r in enumerate(results, 1):
         print(f"{i:2}. [{r.category.value:10}] [{r.platform.label}] {r.title[:50]}")
 
     svc = EpisodeService(args.query, aliases=args.alias)
-    works_meta = [r for r in results if r.category == ResultCategory.WORK]
+    works_meta = [r for r in outcome.context if r.category == ResultCategory.WORK]
     expected = svc.infer_expected_episodes(works_meta)
     meta = svc.infer_metadata(works_meta)
     print(f"\n=== 作品识别：{args.query} ===")
     print(f"  年份: {meta.get('year', '未知')} | 地区: {meta.get('region', '未知')} | 预期集数: {expected or '未知'}")
 
-    parsed: list[ParsedResource] = []
+    parsed: list[ParsedResource] = outcome.parsed
     if args.parse:
-        targets = [
-            r for r in results
-            if r.category in (ResultCategory.RESOURCE, ResultCategory.COLLECTION)
-            and svc.is_relevant(f"{r.title} {r.snippet}")
-        ]
-        print(f"\n=== yt-dlp 解析 {len(targets)} 个候选页面 ===")
-        parsed = YTDLPParser().parse_many([r.url for r in targets])
+        print(f"\n=== 验证阶段解析明细（共 {len(parsed)} 条资源）===")
         for r in parsed:
             status = "可播放" if r.playable else ("失败" if r.error else "无直链")
             print(f"  [{status}] E{r.episode} {r.title[:40]} ({r.duration}s)")
 
-    work = svc.build_work(results, parsed)
+    work = svc.build_work(outcome.context, parsed)
     report = svc.completeness(work)
     print(f"\n=== 剧集清单（共 {len(work.sorted_episodes())} 集）===")
     for ep in work.sorted_episodes():
@@ -92,26 +87,46 @@ def cmd_search(args: argparse.Namespace) -> None:
         print(f"JSON 已导出：{out}")
 
 
-def cmd_demo(args: argparse.Namespace) -> None:
-    bootstrap()
-    from core.demo_data import build_work_for_title
-
-    work = build_work_for_title("不死法医")
-    rep = EpisodeService("不死法医").completeness(work)
-    print("\n=== [DEMO] 不死法医 ===")
-    print(f"作品: {work.title} | 预期: {work.expected_episodes} | 简介: {work.synopsis[:30]}...")
-    print(f"剧集(排序): {[f'S{e.season}E{e.number:02}' for e in work.sorted_episodes()]}")
-    print(f"完整度: 预期={rep.expected} 找到={rep.found} 缺失={rep.missing} 可播放={rep.playable}")
-    print("核心链路验证通过 ✓")
-
 
 def cmd_ui(args: argparse.Namespace) -> None:
     from ui.main_window import run_app
-    run_app()
+    run_app(log_level=_effective_level(args), log_commands=_effective_command_log(args))
+
+
+def cmd_doctor(args: argparse.Namespace) -> None:
+    bootstrap(log_level=_effective_level(args), log_commands=_effective_command_log(args))
+    from core.toolchain import probe_all
+
+    print("\n=== 工具链真实探测 ===")
+    for s in probe_all():
+        mark = "OK  " if s.available else "FAIL"
+        print(f"[{mark}] {s.name:8} {s.path}")
+        print(f"        {s.detail}")
+
+
+def _effective_level(args: argparse.Namespace) -> str | None:
+    """子命令 --log-level 优先，其次全局，最后配置/环境变量。"""
+    return getattr(args, "log_level", None) or getattr(args, "log_level_global", None)
+
+
+def _effective_command_log(args: argparse.Namespace) -> bool | None:
+    if getattr(args, "no_command_log", False) or getattr(args, "no_command_log_global", False):
+        return False
+    return None
+
+
+def _add_log_args(parser: argparse.ArgumentParser, *, global_scope: bool = False) -> None:
+    suffix = "_global" if global_scope else ""
+    parser.add_argument("--log-level", dest=f"log_level{suffix}",
+                        choices=LOG_LEVEL_CHOICES, default=None,
+                        help="日志级别开关（默认取配置/环境变量 VIDEO_SEARCH_LOG_LEVEL）")
+    parser.add_argument("--no-command-log", dest=f"no_command_log{suffix}",
+                        action="store_true", help="关闭「每次执行的命令与结果」打印")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="videosearch", description="VideoSearch 全网视频搜索与剧集整理工具")
+    _add_log_args(parser, global_scope=True)
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("search", help="搜索并处理影视资源")
@@ -120,13 +135,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--parse", action="store_true")
     p.add_argument("--fallback", action="store_true")
     p.add_argument("--json", metavar="PATH")
+    _add_log_args(p)
     p.set_defaults(func=cmd_search)
 
-    p = sub.add_parser("demo", help="用 fixture 验证完整链路")
-    p.set_defaults(func=cmd_demo)
-
     p = sub.add_parser("ui", help="启动桌面 UI")
+    _add_log_args(p)
     p.set_defaults(func=cmd_ui)
+
+    p = sub.add_parser("doctor", help="检测 ddgr / yt-dlp / mpv 真实可用性")
+    _add_log_args(p)
+    p.set_defaults(func=cmd_doctor)
     return parser
 
 

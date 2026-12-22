@@ -1,17 +1,36 @@
-"""首页 Dashboard：全局搜索入口 + 最近搜索 + 功能入口 + 服务状态。"""
+"""首页 Dashboard：全局搜索入口 + 最近搜索 + 功能入口 + 真实服务状态。
+
+所有展示内容均来自真实数据：最近搜索读数据库，服务状态实际执行 --version 探测。
+"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+import logging
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+)
+
+logger = logging.getLogger(__name__)
+
+# 功能入口 → 导航 key（真实页面跳转，不是占位文案）
+_FEATURE_ENTRIES = [
+    ("电视剧搜索", "search"),
+    ("剧集管理", "episodes"),
+    ("影视库", "library"),
+]
 
 
 class HomePage(QWidget):
     search_requested = Signal(str)
+    navigate_requested = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("home_page")
         self._build_ui()
+        # 探测放到事件循环里执行，避免阻塞窗口构造。
+        QTimer.singleShot(0, self.refresh_status)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -38,36 +57,99 @@ class HomePage(QWidget):
 
         cards_row = QHBoxLayout()
         cards_row.setSpacing(20)
-        cards_row.addWidget(self._make_card("最近搜索", self._recent_searches()))
-        cards_row.addWidget(self._make_card("功能入口", ["电视剧搜索", "剧集管理", "影视库"]))
+        self.recent_card = self._make_recent_card()
+        cards_row.addWidget(self.recent_card)
+        cards_row.addWidget(self._make_feature_card())
         root.addLayout(cards_row)
 
-        status = QLabel("● 搜索服务就绪  ·  ddgr 主源  ·  yt-dlp 解析可用")
-        status.setObjectName("status_ok")
-        root.addWidget(status)
+        status_row = QHBoxLayout()
+        self.status = QLabel("正在检测搜索 / 解析 / 播放工具链…")
+        self.status.setObjectName("page_subtitle")
+        self.status.setWordWrap(True)
+        status_row.addWidget(self.status, stretch=1)
+        recheck = QPushButton("重新检测")
+        recheck.setObjectName("control_button")
+        recheck.clicked.connect(self.refresh_status)
+        status_row.addWidget(recheck, alignment=Qt.AlignRight)
+        root.addLayout(status_row)
         root.addStretch(1)
 
-    def _make_card(self, title: str, items: list[str]) -> QFrame:
+    def _make_recent_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
-        t = QLabel(title)
+        t = QLabel("最近搜索")
         t.setObjectName("section_title")
         layout.addWidget(t)
-        for item in items:
-            btn = QPushButton(item)
+        self.recent_layout = layout
+        self._fill_recent()
+        layout.addStretch(1)
+        card.setMinimumHeight(220)
+        return card
+
+    def _fill_recent(self) -> None:
+        recent = self._recent_searches()
+        if not recent:
+            empty = QLabel("暂无搜索记录")
+            empty.setObjectName("card_subtitle")
+            self.recent_layout.addWidget(empty)
+            return
+        # 每一条真实历史记录都可点击直接重搜，不存在写死的剧名白名单。
+        for query in recent:
+            btn = QPushButton(query)
             btn.setObjectName("nav_container")
-            if item in ("不死法医", "绝命毒师"):
-                btn.clicked.connect(lambda checked=False, i=item: self.search_requested.emit(i))
+            btn.setToolTip(f"重新搜索：{query}")
+            btn.clicked.connect(lambda checked=False, q=query: self.search_requested.emit(q))
+            self.recent_layout.addWidget(btn)
+
+    def _make_feature_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        t = QLabel("功能入口")
+        t.setObjectName("section_title")
+        layout.addWidget(t)
+        for text, key in _FEATURE_ENTRIES:
+            btn = QPushButton(text)
+            btn.setObjectName("nav_container")
+            btn.clicked.connect(lambda checked=False, k=key: self.navigate_requested.emit(k))
             layout.addWidget(btn)
         layout.addStretch(1)
         card.setMinimumHeight(220)
         return card
 
+    def refresh_status(self) -> None:
+        """实际执行工具探测命令，按真实结果渲染状态。"""
+        from core.toolchain import probe_all
+
+        try:
+            statuses = probe_all()
+        except Exception as exc:
+            logger.exception("工具链探测失败")
+            self.status.setText(f"工具链检测失败：{exc}")
+            return
+        parts = [f"{'●' if s.available else '○'} {s.name}：{s.detail or '未获取到版本信息'}"
+                 for s in statuses]
+        self.status.setText("  ·  ".join(parts))
+        self.status.setObjectName("status_ok" if all(s.available for s in statuses)
+                                  else "page_subtitle")
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+
+    def refresh_recent(self) -> None:
+        """搜索历史变化后刷新卡片。"""
+        while self.recent_layout.count() > 1:
+            item = self.recent_layout.takeAt(1)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        self._fill_recent()
+        self.recent_layout.addStretch(1)
+
     def _recent_searches(self) -> list[str]:
         try:
             from database import repository as repo
-            recent = repo.recent_searches(5)
-            return recent if recent else ["不死法医", "绝命毒师"]
+            return repo.recent_searches(5)
         except Exception:
-            return ["不死法医", "绝命毒师"]
+            logger.exception("读取最近搜索失败")
+            return []

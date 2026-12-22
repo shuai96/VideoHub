@@ -58,6 +58,13 @@ class ResourceRecord(Base):
     __table_args__ = (UniqueConstraint("episode_id", "url", name="uq_resource"),)
 
 
+class FavoriteRecord(Base):
+    __tablename__ = "favorites"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    work_id = Column(Integer, ForeignKey("works.id"), nullable=False, unique=True, index=True)
+    created_at = Column(String(32), nullable=False)
+
+
 class WatchProgress(Base):
     __tablename__ = "watch_progress"
     id = Column(Integer, primary_key=True, autoincrement=True)
