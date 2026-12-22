@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from app.bootstrap import LOG_LEVEL_CHOICES, current_level_name, set_log_level
 from app.config import settings
-from app.secrets import get_baidu_api_key, set_baidu_api_key
+from app.secrets import (get_baidu_api_key, set_baidu_api_key, get_query_llm_api_key, set_query_llm_api_key)
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,7 @@ class SettingsPage(QWidget):
             root.addWidget(card)
 
         root.addWidget(self._build_baidu_card())
+        root.addWidget(self._build_query_planner_card())
         root.addWidget(self._build_log_card())
         root.addStretch(1)
 
@@ -116,6 +117,63 @@ class SettingsPage(QWidget):
             self.baidu_key_status.setText(f"保存失败：系统密钥环不可用（{exc}）")
             logger.exception("保存百度 API Key 失败")
 
+    def _build_query_planner_card(self) -> QFrame:
+        """配置可选 LLM Query Planner 和合规静态爬虫。"""
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        title = QLabel("智能关键词优化与公开页面采集")
+        title.setObjectName("section_title")
+        layout.addWidget(title)
+        self.query_llm_check = QCheckBox("启用 LLM Query Planner（未配置时自动使用规则模式）")
+        self.query_llm_check.setChecked(settings.query_llm_enabled)
+        self.query_llm_check.toggled.connect(lambda value: setattr(settings, "query_llm_enabled", value))
+        layout.addWidget(self.query_llm_check)
+        self.query_llm_url = QLineEdit(settings.query_llm_base_url)
+        self.query_llm_url.setPlaceholderText("OpenAI 兼容 API Base URL")
+        layout.addWidget(self.query_llm_url)
+        self.query_llm_model = QLineEdit(settings.query_llm_model)
+        self.query_llm_model.setPlaceholderText("模型名称，例如 gpt-4o-mini")
+        layout.addWidget(self.query_llm_model)
+        self.query_llm_key = QLineEdit()
+        self.query_llm_key.setEchoMode(QLineEdit.Password)
+        self.query_llm_key.setPlaceholderText("可选模型 API Key（保存在系统密钥环）")
+        layout.addWidget(self.query_llm_key)
+        save_llm = QPushButton("保存模型设置")
+        save_llm.setObjectName("control_button")
+        save_llm.clicked.connect(self._save_query_planner)
+        layout.addWidget(save_llm, alignment=Qt.AlignLeft)
+        self.query_llm_status = QLabel("规则模式无需 API Key；LLM 仅用于扩展检索词，不判断资源是否可播放。")
+        self.query_llm_status.setObjectName("card_subtitle")
+        self.query_llm_status.setWordWrap(True)
+        layout.addWidget(self.query_llm_status)
+        self.crawler_check = QCheckBox("启用合规静态页面采集（遵守 robots.txt 和域名访问限制）")
+        self.crawler_check.setChecked(settings.crawler_enabled)
+        self.crawler_check.toggled.connect(lambda value: setattr(settings, "crawler_enabled", value))
+        layout.addWidget(self.crawler_check)
+        self.crawler_limit = QSpinBox()
+        self.crawler_limit.setRange(1, 100)
+        self.crawler_limit.setValue(settings.crawler_max_pages)
+        self.crawler_limit.setSuffix(" 个页面 / 次搜索")
+        self.crawler_limit.valueChanged.connect(lambda value: setattr(settings, "crawler_max_pages", value))
+        layout.addWidget(self.crawler_limit)
+        return card
+
+    def _save_query_planner(self) -> None:
+        """保存模型地址、模型名和凭据；日志中不打印密钥。"""
+        try:
+            base_url = self.query_llm_url.text().strip().rstrip("/")
+            if not base_url.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+                raise ValueError("API Base URL 必须使用 HTTPS（本机回环地址除外）")
+            settings.query_llm_base_url = base_url
+            settings.query_llm_model = self.query_llm_model.text().strip() or "gpt-4o-mini"
+            set_query_llm_api_key(self.query_llm_key.text())
+            self.query_llm_key.clear()
+            self.query_llm_status.setText("模型设置已保存；下一次搜索生效，密钥已交由系统密钥环保管。")
+            logger.info("Query Planner 配置已更新（不记录密钥）")
+        except Exception as exc:
+            self.query_llm_status.setText(f"保存失败：{exc}")
+            logger.exception("保存 Query Planner 配置失败")
     def _build_log_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("card")
