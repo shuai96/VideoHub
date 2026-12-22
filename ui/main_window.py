@@ -367,14 +367,9 @@ class MainWindow(QMainWindow):
         self._active_search_task = None
         self.cancel_search_button.setEnabled(False)
         self._last_outcome = outcome
-        candidates = [
-            item for item in outcome.context
-            if item.category.value in ("resource", "collection")
-        ]
-        # 优先展示经过相关性筛选的候选；如果解析阶段未找到可播放直链，
-        # 仍保留真实网页入口，避免搜索完成后结果区域变成空白。
-        if not candidates:
-            candidates = list(outcome.playable)
+        # 使用搜索阶段已经按剧名相关性筛选并提前展示的候选列表；
+        # 保留其真实页面入口，即使 yt-dlp 未能验证出直链也不清空结果区。
+        candidates = list(self.search_page._results_data) or list(outcome.playable)
         self.search_page.on_results(
             candidates, examined=outcome.examined,
             playable_count=len(outcome.playable),
