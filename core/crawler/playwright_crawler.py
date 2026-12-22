@@ -2,7 +2,7 @@
 
 只处理搜索 Provider 已发现的公开 HTTP(S) URL。浏览器请求被限制在原始主机，
 并在导航前执行公网地址校验；不处理登录、验证码、付费墙或 DRM。
-安装：pip install 'playwright>=1.48,<2' && playwright install chromium
+安装：pip install 'playwright>=1.48,<2'；优先使用系统已安装的 Chrome/Chromium/Edge。
 """
 from __future__ import annotations
 
@@ -12,13 +12,15 @@ import httpx
 from urllib.parse import urlparse
 
 from core.crawler.http_crawler import PageMetadata, HTTPCrawler, _safe_url
+from core.browser import BROWSER_USER_AGENT, playwright_launch_kwargs
 
 logger = logging.getLogger(__name__)
 _MAX_HTML_BYTES = 2 * 1024 * 1024
+_SETTLE_MS = 1200
 
 
 class PlaywrightCrawler:
-    """按需启动无头 Chromium，提取 JS 渲染后的公开页面元数据。"""
+    """按需启动无头 Chrome/Chromium，提取 JS 渲染后的公开页面元数据。"""
 
     def __init__(self, *, timeout: float = 20.0, max_pages: int = 10,
                  concurrency: int = 2) -> None:
@@ -35,11 +37,12 @@ class PlaywrightCrawler:
         except ImportError as exc:
             raise RuntimeError(
                 "动态采集需要可选依赖 Playwright：pip install 'playwright>=1.48,<2' "
-                "并执行 playwright install chromium"
+                "并确保系统已安装 Chrome/Chromium"
             ) from exc
 
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(headless=True)
+            # 优先复用系统已安装的 Chrome/Chromium，并把代理环境变量转交给浏览器。
+            browser = await playwright.chromium.launch(**playwright_launch_kwargs())
             try:
                 async def one(url: str) -> PageMetadata:
                     async with semaphore:
@@ -60,7 +63,9 @@ class PlaywrightCrawler:
                 return PageMetadata(url=url, error="robots.txt disallow")
         origin_host = parsed.hostname.lower()
         context = await browser.new_context(
-            user_agent="VideoHub/0.1 (+public metadata crawler)",
+            user_agent=BROWSER_USER_AGENT,
+            locale="zh-CN",
+            viewport={"width": 1366, "height": 900},
             java_script_enabled=True,
             service_workers="block",
         )
@@ -68,8 +73,11 @@ class PlaywrightCrawler:
         try:
             # 只允许同一主机请求，减少第三方跟踪和跨站请求；每个请求再次校验 DNS。
             async def guard(route):
-                request_url = route.request.url
-                target = urlparse(request_url)
+                request = route.request
+                if request.resource_type in {"image", "media", "font"}:
+                    await route.abort()
+                    return
+                target = urlparse(request.url)
                 if target.scheme not in {"http", "https"} or (target.hostname or "").lower() != origin_host:
                     await route.abort()
                     return
@@ -93,6 +101,8 @@ class PlaywrightCrawler:
             if status in (401, 403) or status >= 500:
                 return PageMetadata(url=url, final_url=final_url, status_code=status,
                                     error=f"页面访问受限或服务异常：HTTP {status}")
+            # 给前端框架留出渲染/写入 meta 的时间。
+            await page.wait_for_timeout(_SETTLE_MS)
             html = await page.content()
             if len(html.encode("utf-8")) > _MAX_HTML_BYTES:
                 raise ValueError("动态 HTML 超过 2 MiB 上限")

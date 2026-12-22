@@ -184,7 +184,7 @@ class SettingsPage(QWidget):
         self.query_llm_status.setObjectName("card_subtitle")
         self.query_llm_status.setWordWrap(True)
         layout.addWidget(self.query_llm_status)
-        self.crawler_check = QCheckBox("启用合规页面采集（静态 HTTP + Playwright 动态回退；动态功能需安装可选依赖）")
+        self.crawler_check = QCheckBox("启用合规页面采集（静态 HTTP + 无头浏览器动态回退，优先调用系统 Chrome/Chromium）")
         self.crawler_check.setChecked(self._prefs.value(
             "crawler_enabled", settings.crawler_enabled, type=bool
         ))

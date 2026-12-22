@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     query_llm_model: str = Field(default="gpt-4o-mini")
     query_llm_timeout: int = Field(default=15, ge=3, le=90)
 
+    # 无头浏览器（Google 会话与动态页面采集共用）：留空自动探测系统 Chrome/Chromium/Edge。
+    chrome_path: str = Field(default="")
+    google_browser_fallback: bool = Field(default=True)
+    google_browser_concurrency: int = Field(default=2, ge=1, le=8)
+    google_max_resolve_links: int = Field(default=4, ge=1, le=10)
+    browser_timeout: int = Field(default=20, ge=5, le=90)
+
     # 合规页面采集：默认关闭，启用后仍必须遵守 robots 和域名速率限制。
     crawler_enabled: bool = Field(default=False)
     crawler_max_pages: int = Field(default=30, ge=1, le=100)

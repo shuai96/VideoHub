@@ -63,7 +63,7 @@ ddgr、Bing、Google、百度千帆（配置密钥后启用）。Provider 支持
 
 ### 爬虫
 - 从公开页面采集标题、描述、canonical URL、OpenGraph / JSON-LD 元数据、分页和公开播放列表线索。
-- 静态页面优先 httpx + HTML parser；静态页面没有提取到有效元数据时，按需使用 Playwright + Chromium 动态渲染。
+- 静态页面优先 httpx + HTML parser；静态页面没有提取到有效元数据时，按需使用无头浏览器（Playwright 驱动系统 Chrome/Chromium，缺失时回退 Chrome CLI）动态渲染。
 - 静态与动态采集均遵守 robots.txt、服务条款、访问频率、超时和并发限制；动态浏览器请求限制为同源。
 - 设置域名级速率限制、缓存、重试退避和最大页面深度。
 - 阻止 localhost、私有 IP、链路本地地址和不允许的协议，防止 SSRF。

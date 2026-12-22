@@ -100,6 +100,11 @@ def test_google_provider_identifies_javascript_retry_page(monkeypatch, caplog):
     monkeypatch.setattr(
         module.httpx, "get", lambda *args, **kwargs: JavaScriptRetryResponse()
     )
+
+    def no_browser(*args, **kwargs):
+        raise RuntimeError("browser unavailable")
+
+    monkeypatch.setattr(module, "_render_with_browser", no_browser)
     with caplog.at_level(logging.WARNING):
         assert GoogleProvider().search("安家") == []
     assert "页面类型=javascript_required" in caplog.text
@@ -122,6 +127,11 @@ def test_google_provider_circuit_breaks_remaining_queries_for_batch(monkeypatch,
         return JavaScriptRetryResponse()
 
     monkeypatch.setattr(module.httpx, "get", fake_get)
+
+    def no_browser(*args, **kwargs):
+        raise RuntimeError("browser unavailable")
+
+    monkeypatch.setattr(module, "_render_with_browser", no_browser)
     provider = GoogleProvider()
     provider.begin_search_batch()
 

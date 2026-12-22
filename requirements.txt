@@ -8,3 +8,4 @@ pytest>=8.0,<9.0
 PySide6>=6.8,<7.0
 keyring>=25.0,<27.0
 mpv>=1.0.8
+playwright>=1.48,<2

@@ -19,6 +19,7 @@ import httpx
 logger = logging.getLogger(__name__)
 _USER_AGENT = "VideoHub/0.1 (+public metadata crawler)"
 _MAX_BODY_BYTES = 2 * 1024 * 1024
+_MAX_REDIRECTS = 5
 
 
 @dataclass(slots=True)
@@ -111,51 +112,66 @@ class HTTPCrawler:
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("只允许 HTTP(S) 页面 URL")
-        await self._assert_public_host(parsed.hostname)
-        origin = f"{parsed.scheme}://{parsed.netloc}"
-        host_lock = self._host_locks.setdefault(parsed.netloc, asyncio.Semaphore(self.per_host))
-        async with host_lock:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(self.timeout),
-                follow_redirects=False,
-                headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
-            ) as client:
-                if not await self._allowed_by_robots(client, origin, url):
-                    return PageMetadata(url=url, error="robots.txt disallow")
-                response = await client.get(url)
-                if response.is_redirect:
-                    location = response.headers.get("location", "")
-                    redirected = urljoin(url, location)
-                    target = urlparse(redirected)
-                    if target.hostname != parsed.hostname or target.scheme not in {"http", "https"}:
-                        raise ValueError("拒绝跨域或非 HTTP(S) 重定向")
-                    await self._assert_public_host(target.hostname or "")
-                    response = await client.get(redirected)
-                response.raise_for_status()
-                content_type = response.headers.get("content-type", "").lower()
-                if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
-                    return PageMetadata(url=url, final_url=str(response.url),
-                                        status_code=response.status_code,
-                                        error="非 HTML 页面")
-                body = response.content
-                if len(body) > _MAX_BODY_BYTES:
-                    raise ValueError("HTML 响应超过 2 MiB 上限")
-                parser = _MetadataParser()
-                parser.feed(body.decode(response.encoding or "utf-8", errors="replace"))
-                meta = parser.meta
-                title = " ".join(parser.title_parts).strip()
-                description = (meta.get("description") or meta.get("og:description")
-                               or meta.get("twitter:description") or "")
-                image = meta.get("og:image") or meta.get("twitter:image") or ""
-                canonical = urljoin(str(response.url), parser.canonical) if parser.canonical else ""
-                image_url = urljoin(str(response.url), image) if image else ""
-                return PageMetadata(
-                    url=url, final_url=str(response.url),
-                    title=meta.get("og:title") or title,
-                    description=description, image=image_url,
-                    canonical_url=canonical, json_ld=parser.json_ld,
-                    status_code=response.status_code,
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(self.timeout),
+            follow_redirects=False,
+            headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
+        ) as client:
+            current = url
+            response: httpx.Response | None = None
+            for hop in range(_MAX_REDIRECTS + 1):
+                parsed = urlparse(current)
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                    raise ValueError("只允许 HTTP(S) 页面 URL")
+                await self._assert_public_host(parsed.hostname)
+                origin = f"{parsed.scheme}://{parsed.netloc}"
+                host_lock = self._host_locks.setdefault(
+                    parsed.netloc, asyncio.Semaphore(self.per_host)
                 )
+                async with host_lock:
+                    if not await self._allowed_by_robots(client, origin, current):
+                        return PageMetadata(url=url, final_url=current,
+                                            error="robots.txt disallow")
+                    response = await client.get(current)
+                if not response.is_redirect:
+                    break
+                location = response.headers.get("location", "")
+                if not location:
+                    break
+                target = urljoin(current, location)
+                logger.info("页面重定向（第 %d 跳）：%s -> %s",
+                            hop + 1, _safe_url(current), _safe_url(target))
+                current = target
+            else:
+                raise ValueError("重定向次数超过上限")
+            if response is None:
+                raise ValueError("未获取到页面响应")
+
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "").lower()
+            if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
+                return PageMetadata(url=url, final_url=str(response.url),
+                                    status_code=response.status_code,
+                                    error="非 HTML 页面")
+            body = response.content
+            if len(body) > _MAX_BODY_BYTES:
+                raise ValueError("HTML 响应超过 2 MiB 上限")
+            parser = _MetadataParser()
+            parser.feed(body.decode(response.encoding or "utf-8", errors="replace"))
+            meta = parser.meta
+            title = " ".join(parser.title_parts).strip()
+            description = (meta.get("description") or meta.get("og:description")
+                           or meta.get("twitter:description") or "")
+            image = meta.get("og:image") or meta.get("twitter:image") or ""
+            canonical = urljoin(str(response.url), parser.canonical) if parser.canonical else ""
+            image_url = urljoin(str(response.url), image) if image else ""
+            return PageMetadata(
+                url=url, final_url=str(response.url),
+                title=meta.get("og:title") or title,
+                description=description, image=image_url,
+                canonical_url=canonical, json_ld=parser.json_ld,
+                status_code=response.status_code,
+            )
 
     async def _allowed_by_robots(self, client: httpx.AsyncClient,
                                  origin: str, url: str) -> bool:
@@ -194,11 +210,20 @@ class HTTPCrawler:
                 addresses = [ipaddress.ip_address(record[4][0]) for record in records]
             except OSError as exc:
                 raise ValueError(f"域名解析失败：{host}") from exc
-        if not addresses or any(
-            not address.is_global or address.is_private or address.is_loopback
-            or address.is_link_local or address.is_reserved
-            for address in addresses
-        ):
+        if not addresses:
+            raise ValueError(f"拒绝访问非公网地址：{host}")
+
+        def _dangerous(address: ipaddress._BaseAddress) -> bool:
+            return (address.is_loopback or address.is_link_local
+                    or address.is_unspecified or address.is_multicast
+                    or address.is_reserved)
+
+        # 部分网络环境下 DNS 会同时返回公网 IPv4 和被污染的保留 IPv6 记录；
+        # 只要存在真实公网地址且没有回环/链路本地/保留地址，就允许访问。
+        has_global = any(
+            address.is_global and not _dangerous(address) for address in addresses
+        )
+        if not has_global or any(_dangerous(address) for address in addresses):
             raise ValueError(f"拒绝访问非公网地址：{host}")
 
 

@@ -107,10 +107,15 @@ def test_home_page_source_has_no_title_whitelist():
     assert "绝命毒师" not in text
 
 
-def test_settings_page_log_level_switch(qapp):
+def test_settings_page_log_level_switch(qapp, monkeypatch):
     from app.bootstrap import current_level_name, set_log_level
+    from app.config import settings
     from ui.pages.settings_page import SettingsPage
 
+    # SettingsPage 会把本机持久化的搜索源开关写回全局 settings；
+    # 快照后恢复，避免影响后续用例。
+    for key in ("ddgr_enabled", "bing_enabled", "google_enabled", "baidu_enabled"):
+        monkeypatch.setattr(settings, key, getattr(settings, key))
     set_log_level("INFO")
     page = SettingsPage()
     assert page.level_box.currentText() == "INFO"
