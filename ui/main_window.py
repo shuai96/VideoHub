@@ -46,6 +46,7 @@ class _SearchSignals(QObject):
     finished = Signal(int, object)
     failed = Signal(int, str)
     progress = Signal(int, str)
+    candidates = Signal(int, object)
 
 
 class _SearchTask(QRunnable):
@@ -68,6 +69,7 @@ class _SearchTask(QRunnable):
                 self.query,
                 progress_cb=lambda msg: self.signals.progress.emit(self.generation, msg),
                 cancel_event=self.cancel_event,
+                results_cb=lambda rows: self.signals.candidates.emit(self.generation, rows),
             )
             self.signals.finished.emit(self.generation, outcome)
         except Exception as exc:
@@ -332,6 +334,7 @@ class MainWindow(QMainWindow):
         task.signals.finished.connect(self._on_search_finished)
         task.signals.failed.connect(self._on_search_failed)
         task.signals.progress.connect(self._on_search_progress)
+        task.signals.candidates.connect(self._on_search_candidates)
         self._active_search_task = task
         self.cancel_search_button.setEnabled(True)
         self._search_pool.start(task)
@@ -349,6 +352,13 @@ class MainWindow(QMainWindow):
         if generation == self._search_generation:
             self.search_page.status.setText(message)
 
+    def _on_search_candidates(self, generation: int, results: list[SearchResult]) -> None:
+        if generation == self._search_generation:
+            self.search_page.on_candidates(results)
+            self.search_page.status.setText(
+                f"已找到 {len(results)} 个视频页面，正在逐个验证播放源…"
+            )
+
     def _on_search_finished(self, generation: int, outcome) -> None:
         if generation != self._search_generation:
             return
@@ -357,7 +367,18 @@ class MainWindow(QMainWindow):
         self._active_search_task = None
         self.cancel_search_button.setEnabled(False)
         self._last_outcome = outcome
-        self.search_page.on_results(outcome.playable, examined=outcome.examined)
+        candidates = [
+            item for item in outcome.context
+            if item.category.value in ("resource", "collection")
+        ]
+        # 优先展示经过相关性筛选的候选；如果解析阶段未找到可播放直链，
+        # 仍保留真实网页入口，避免搜索完成后结果区域变成空白。
+        if not candidates:
+            candidates = list(outcome.playable)
+        self.search_page.on_results(
+            candidates, examined=outcome.examined,
+            playable_count=len(outcome.playable),
+        )
 
     def _on_search_failed(self, generation: int, message: str) -> None:
         if generation != self._search_generation:
