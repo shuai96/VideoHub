@@ -129,7 +129,7 @@ Work
 - Provider 集成：respx / fixture 覆盖超时、限流、错误响应和 schema 漂移。
 - UI：pytest-qt / offscreen 验证导航、取消搜索、进度和状态渲染。
 - 播放器契约：本地测试媒体验证 play/pause/seek/end；不依赖第三方站点。
-- 当前 CI：Ubuntu 24.04 + Windows，Python 3.12 / 3.13 / 3.14；执行依赖安装、compileall 和 pytest。最新 VideoHub-V2 HEAD 的六个矩阵任务均已通过。
+- 当前 CI：Ubuntu 24.04 + Windows，Python 3.12 / 3.13 / 3.14；执行依赖安装、compileall 和 pytest。此前提交 `adeaed1b` 的六个矩阵任务通过；本轮新增 Playwright/libVLC 后的最新 HEAD（`644ad68d`）CI 尚在排队/运行，不能提前标记为通过。
 - 当前 CI 尚未执行 Ruff、mypy，也没有运行真实 MPV/libmpv/VLC 播放验收；动态 Chromium 页面采集也未在 CI 中启动真实浏览器。
 - 真实系统播放、全屏、线路切换、自动连播及 Windows DLL 加载必须在目标机器单独记录验收结果。
 
