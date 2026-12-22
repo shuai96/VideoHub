@@ -21,7 +21,7 @@ def test_navigation_sync(qapp):
 
     w = MainWindow()
     try:
-        for key in ("search", "episodes", "home"):
+        for key in ("library", "detail", "player", "home"):
             QTest.mouseClick(w.nav_buttons[key], Qt.LeftButton)
             assert _active(w) == [key]
     finally:
@@ -47,27 +47,25 @@ def test_single_instance_key():
 
 
 def test_global_search_controls_are_clickable(qapp):
-    """Hidden MPV surface must not intercept global search mouse events."""
+    """Search is an action from the global input, not a standalone page."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from ui.main_window import MainWindow
 
     w = MainWindow()
+    requested = []
     try:
         w.show()
         QTest.qWait(100)
-
-        # The top-level search input should accept mouse focus.
         QTest.mouseClick(w.top_input, Qt.LeftButton)
         assert w.top_input.hasFocus()
+        assert "search" not in w.nav_buttons
 
-        # The global-search navigation item should switch the stacked page.
-        QTest.mouseClick(w.nav_buttons["search"], Qt.LeftButton)
-        assert w.stack.currentWidget() is w.search_page
-        assert w.nav_buttons["search"].isChecked()
-
-        # The search-page input should also be focusable after navigation.
-        QTest.mouseClick(w.search_page.input, Qt.LeftButton)
-        assert w.search_page.input.hasFocus()
+        w._on_search_requested = lambda query: requested.append(query)
+        w.top_input.setText("不死法医")
+        QTest.keyClick(w.top_input, Qt.Key_Return)
+        assert requested == ["不死法医"]
+        assert w.stack.currentWidget() is w.detail_page
+        assert w.nav_buttons["detail"].isChecked()
     finally:
         w.close()
