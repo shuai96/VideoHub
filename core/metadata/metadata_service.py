@@ -55,6 +55,17 @@ class MetadataService:
                 details.get("first_air_date") or details.get("release_date")
             )
             work.synopsis = work.synopsis or str(details.get("overview") or "")
+            genres = details.get("genres") or []
+            work.genre = work.genre or [
+                str(item.get("name")) for item in genres if item.get("name")
+            ]
+            countries = details.get("production_countries") or []
+            country_names = [str(item.get("name")) for item in countries if item.get("name")]
+            if not country_names:
+                country_names = [str(item) for item in details.get("origin_country", [])]
+            work.region = work.region or " / ".join(country_names[:3])
+            work.seasons = work.seasons or details.get("number_of_seasons")
+            work.expected_episodes = work.expected_episodes or details.get("number_of_episodes")
             work.poster_url = work.poster_url or _image_url(details.get("poster_path"))
             work.backdrop_url = work.backdrop_url or _image_url(details.get("backdrop_path"))
             work.media_type = work.media_type or media_type
