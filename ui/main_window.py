@@ -46,7 +46,8 @@ class _SearchSignals(QObject):
     finished = Signal(int, object)
     failed = Signal(int, str)
     progress = Signal(int, str)
-    candidates = Signal(int, object)
+    verified_results = Signal(int, object)
+    validation_progress = Signal(int, int, int, int)
 
 
 class _SearchTask(QRunnable):
@@ -69,7 +70,10 @@ class _SearchTask(QRunnable):
                 self.query,
                 progress_cb=lambda msg: self.signals.progress.emit(self.generation, msg),
                 cancel_event=self.cancel_event,
-                results_cb=lambda rows: self.signals.candidates.emit(self.generation, rows),
+                results_cb=lambda rows: self.signals.verified_results.emit(self.generation, rows),
+                validation_progress_cb=lambda done, total, success: self.signals.validation_progress.emit(
+                    self.generation, done, total, success
+                ),
             )
             self.signals.finished.emit(self.generation, outcome)
         except Exception as exc:
@@ -334,7 +338,8 @@ class MainWindow(QMainWindow):
         task.signals.finished.connect(self._on_search_finished)
         task.signals.failed.connect(self._on_search_failed)
         task.signals.progress.connect(self._on_search_progress)
-        task.signals.candidates.connect(self._on_search_candidates)
+        task.signals.verified_results.connect(self._on_verified_results)
+        task.signals.validation_progress.connect(self._on_validation_progress)
         self._active_search_task = task
         self.cancel_search_button.setEnabled(True)
         self._search_pool.start(task)
@@ -352,12 +357,15 @@ class MainWindow(QMainWindow):
         if generation == self._search_generation:
             self.search_page.status.setText(message)
 
-    def _on_search_candidates(self, generation: int, results: list[SearchResult]) -> None:
+    def _on_verified_results(self, generation: int, results: list[SearchResult]) -> None:
         if generation == self._search_generation:
-            self.search_page.on_candidates(results)
-            self.search_page.status.setText(
-                f"已找到 {len(results)} 个视频页面，正在逐个验证播放源…"
-            )
+            # 这里收到的列表只包含已经解析并确认可播放的页面。
+            self.search_page.on_verified_results(results)
+
+    def _on_validation_progress(self, generation: int, done: int,
+                                total: int, success: int) -> None:
+        if generation == self._search_generation:
+            self.search_page.on_validation_progress(done, total, success)
 
     def _on_search_finished(self, generation: int, outcome) -> None:
         if generation != self._search_generation:
@@ -367,11 +375,9 @@ class MainWindow(QMainWindow):
         self._active_search_task = None
         self.cancel_search_button.setEnabled(False)
         self._last_outcome = outcome
-        # 使用搜索阶段已经按剧名相关性筛选并提前展示的候选列表；
-        # 保留其真实页面入口，即使 yt-dlp 未能验证出直链也不清空结果区。
-        candidates = list(self.search_page._results_data) or list(outcome.playable)
+        # 最终列表严格使用验证成功的资源，不展示未验证或验证失败的候选。
         self.search_page.on_results(
-            candidates, examined=outcome.examined,
+            list(outcome.playable), examined=outcome.examined,
             playable_count=len(outcome.playable),
         )
 
