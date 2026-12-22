@@ -343,7 +343,7 @@ class MainWindow(QMainWindow):
         self._search_generation += 1
         self._active_search_task = None
         self.cancel_search_button.setEnabled(False)
-        self.search_page.status.setText("已请求取消搜索；正在结束当前网络请求…")
+        self.detail_page.set_lookup_status("已请求取消搜索；正在结束当前网络请求…")
 
     def _on_search_progress(self, generation: int, message: str) -> None:
         if generation == self._search_generation:
@@ -403,6 +403,7 @@ class MainWindow(QMainWindow):
     def _on_detail_failed(self, generation: int, message: str) -> None:
         if generation != self._detail_generation:
             return
+        self.detail_page.show_lookup_error(message)
         self.detail_page.original_label.setText("真实资源解析失败")
         self.detail_page.completeness_label.setText(message)
 
