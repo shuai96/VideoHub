@@ -35,6 +35,16 @@ class WorkRecord(Base):
     __table_args__ = (UniqueConstraint("title", name="uq_work_title"),)
 
 
+class MetadataRecord(Base):
+    """独立保存元数据 Provider 的扩展字段，避免破坏既有作品表结构。"""
+    __tablename__ = "metadata_records"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    work_id = Column(Integer, ForeignKey("works.id"), nullable=False, unique=True, index=True)
+    provider = Column(String(32), nullable=False, default="")
+    payload = Column(Text, nullable=False, default="{}")
+    updated_at = Column(String(32), nullable=False)
+
+
 class EpisodeRecord(Base):
     __tablename__ = "episodes"
     id = Column(Integer, primary_key=True, autoincrement=True)
