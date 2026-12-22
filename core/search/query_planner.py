@@ -130,12 +130,19 @@ class QueryPlanner:
             ])
         if year:
             variants.append(SearchVariant(query=f"{title} {year}", purpose="year"))
+        unique_queries = _unique([item.query for item in variants])[:_MAX_VARIANTS]
+        normalized_variants = [
+            SearchVariant(
+                query=item,
+                purpose=next((candidate.purpose for candidate in variants
+                              if candidate.query == item), "general"),
+            )
+            for item in unique_queries
+        ]
         return QueryPlan(
             original_query=query, normalized_title=title, aliases=_unique(aliases)[:8],
             year=year, season=season, episode=episode, media_kind=kind,
-            variants=[SearchVariant(query=q, purpose=p) for q, p in
-                      _unique([v.query for v in variants])[:_MAX_VARIANTS]
-                      for p in [next((v.purpose for v in variants if v.query == q), "general")]],
+            variants=normalized_variants,
             confidence=0.72 if title != query else 0.55,
         )
 
