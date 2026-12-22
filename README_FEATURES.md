@@ -35,7 +35,7 @@ VideoHub 是 Windows / Linux 桌面影视发现、资源检索、剧集整理和
 
 ## 4. 播放页 · 核心体验
 ### 播放
-- 当前后端链：MPV / libmpv 优先；Linux 在 libmpv 不可用时回退 MPV CLI；最终调用系统默认应用。VLC/libVLC 已列入评估，但尚未接入播放器工厂。
+- 当前后端链：Windows 为 libmpv → libVLC → 系统默认应用；Linux 为 libmpv → libVLC → MPV CLI/IPC → 系统默认应用。libVLC 需要可选 python-vlc 绑定及系统 VLC 运行库。
 - Windows 与 Linux 采用平台适配器；UI 和业务层不直接调用 OS 专属 API。
 - 播放器不可用时给出依赖检测和安装指引。
 
@@ -63,8 +63,8 @@ ddgr、Bing、Google、百度千帆（配置密钥后启用）。Provider 支持
 
 ### 爬虫
 - 从公开页面采集标题、描述、canonical URL、OpenGraph / JSON-LD 元数据、分页和公开播放列表线索。
-- 静态页面优先 httpx + HTML parser；动态页面按需使用 Playwright / Crawl4AI。
-- 遵守 robots.txt、服务条款、访问频率、超时和并发限制。
+- 静态页面优先 httpx + HTML parser；静态页面没有提取到有效元数据时，按需使用 Playwright + Chromium 动态渲染。
+- 静态与动态采集均遵守 robots.txt、服务条款、访问频率、超时和并发限制；动态浏览器请求限制为同源。
 - 设置域名级速率限制、缓存、重试退避和最大页面深度。
 - 阻止 localhost、私有 IP、链路本地地址和不允许的协议，防止 SSRF。
 - 不绕过登录、付费墙、验证码、DRM 或其他访问控制，不采集无关个人信息。
@@ -92,5 +92,5 @@ ddgr、Bing、Google、百度千帆（配置密钥后启用）。Provider 支持
 - 用户可以关闭 LLM 查询优化和动态爬虫。
 - 日志支持 INFO / DEBUG / WARNING / ERROR 和文件轮转；令牌、Cookie、Authorization、签名 URL 参数必须脱敏。
 - 不允许用硬编码剧名、假数据或 mock 结果伪装真实功能。
-- 单元测试、集成测试、跨平台 CI 和手工播放验证分别记录。
+- 单元测试、集成测试、跨平台 CI 和手工播放验证分别记录。可选依赖安装：`pip install -r requirements-optional.txt`；动态采集需再执行 `playwright install chromium`。
 - CI 通过不等于 Windows / Linux 实际播放验证通过。
