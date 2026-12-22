@@ -132,7 +132,8 @@ class SearchService:
 
     def search_playable(self, query: str, max_candidates: int | None = None,
                         progress_cb: Callable[[str], None] | None = None,
-                        cancel_event: Event | None = None
+                        cancel_event: Event | None = None,
+                        results_cb: Callable[[list[SearchResult]], None] | None = None
                         ) -> PlayableSearchOutcome:
         """只返回真实可播放的源；找不到就换查询变体循环，直到找到或探满上限。
 
@@ -208,6 +209,11 @@ class SearchService:
             outcome.examined = len(candidates)
             logger.info("全网检索收集 %d 条线索，剧集相关视频页 %d 条（候选上限 %d）",
                         len(unique_results), len(candidates), cap)
+
+            # 先把搜索引擎找到的真实视频页面交给 UI 展示，不要等全部
+            # yt-dlp 逐页解析完成；否则用户会看到搜索计数完成但结果区一直空白。
+            if results_cb and candidates and not (cancel_event and cancel_event.is_set()):
+                results_cb(list(candidates))
 
             if candidates and not (cancel_event and cancel_event.is_set()):
                 grouped = parse_resources_grouped([result.url for result in candidates])
