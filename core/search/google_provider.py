@@ -24,37 +24,48 @@ _COLLECTION_HINT_RE = re.compile(r"全集|合集|播放列表|playlist|完整剧
 
 
 class _GoogleResultParser(HTMLParser):
-    """从 Google HTML 中提取包含 h3 标题的结果链接。"""
+    """从 Google HTML 中提取搜索结果；兼容 h3 外层/内层标签变化。"""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.href: str | None = None
-        self.title_depth = 0
-        self.title_parts: list[str] = []
+        self._anchor_stack: list[str | None] = []
+        self._title_depth = 0
+        self._current_href: str | None = None
+        self._title_parts: list[str] = []
         self.results: list[tuple[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs) -> None:
         attrs_dict = dict(attrs)
-        if tag == "a" and self.href is None:
-            self.href = attrs_dict.get("href")
-        elif tag == "h3" and self.href:
-            self.title_depth += 1
+        if tag == "a":
+            href = attrs_dict.get("href")
+            if href and self._current_href is None:
+                self._current_href = href
+            self._anchor_stack.append(href)
+        elif tag == "h3" and self._current_href:
+            self._title_depth += 1
+
+    def handle_startendtag(self, tag: str, attrs) -> None:
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "h3" and self.title_depth:
-            self.title_depth -= 1
-            if self.title_depth == 0 and self.href:
-                title = "".join(self.title_parts).strip()
-                if title:
-                    self.results.append((self.href, title))
-                self.title_parts = []
-        elif tag == "a" and self.href is not None and self.title_depth == 0:
-            self.href = None
-            self.title_parts = []
+        if tag == "h3" and self._title_depth:
+            self._title_depth -= 1
+            if self._title_depth == 0:
+                title = "".join(self._title_parts).strip()
+                if title and self._current_href:
+                    self.results.append((self._current_href, title))
+                self._title_parts = []
+        elif tag == "a":
+            if self._anchor_stack:
+                self._anchor_stack.pop()
+            if not self._anchor_stack and self._title_depth == 0:
+                self._current_href = None
+                self._title_parts = []
 
     def handle_data(self, data: str) -> None:
-        if self.title_depth:
-            self.title_parts.append(data)
+        if self._title_depth:
+            self._title_parts.append(data)
 
 
 def _unwrap_google_url(raw_url: str) -> str:
@@ -102,6 +113,22 @@ class GoogleProvider:
         except Exception:
             logger.exception("[google] HTML 解析失败")
             return []
+
+        # Google 有时返回 HTTP 200 的 consent/异常页面；记录页面特征，
+        # 避免把“请求成功”误判为“搜索结果成功”。
+        if not parser.results:
+            page_lower = response.text[:20000].lower()
+            page_type = (
+                "consent" if "consent.google" in page_lower or "before you continue" in page_lower
+                else "captcha" if "unusual traffic" in page_lower or "recaptcha" in page_lower
+                else "markup_changed"
+            )
+            logger.warning(
+                "[google] HTTP %d 但未提取到 h3 结果：页面类型=%s 正文=%d字符 标题标签=%d",
+                response.status_code, page_type, len(response.text),
+                response.text.lower().count("<h3"),
+            )
+            logger.debug("[google] 响应 HTML 前 3000 字符：%s", response.text[:3000])
 
         results: list[SearchResult] = []
         seen: set[str] = set()
