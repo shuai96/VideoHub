@@ -270,7 +270,7 @@ class PlayerPage(QWidget):
         self.player.set_speed(speed)
         QTimer.singleShot(1200, lambda pos=position: self.player.seek(pos))
         if was_paused:
-            QTimer.singleShot(1200, lambda: self.player.set_pause(True))
+            QTimer.singleShot(1200, lambda: self.player.pause())
 
     def _highlight(self, season: int, number: int) -> None:
         for i in range(self.episode_list.count()):
