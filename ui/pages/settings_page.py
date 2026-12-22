@@ -48,7 +48,7 @@ class SettingsPage(QWidget):
         sections = [
             ("搜索设置", f"搜索引擎：ddgr + Bing + Google + 百度千帆（配置 Key 后启用）\n超时：{settings.search_timeout}s  ·  结果数量：{settings.search_max_results}"),
             ("视频解析", f"yt-dlp：{settings.ytdlp_path}\n解析超时：{settings.parse_timeout}s  ·  并发：{settings.max_parse_workers}"),
-            ("播放设置", f"MPV：{settings.mpv_path}\n默认音量：{settings.default_volume}  ·  播放速度：{settings.default_speed}x"),
+            ("播放设置", f"后端：libmpv → libVLC → Linux MPV IPC → 系统默认应用\nMPV：{settings.mpv_path}  ·  默认音量：{settings.default_volume}  ·  播放速度：{settings.default_speed}x\nlibVLC 需安装 VLC 运行库和 requirements-optional.txt 中的 python-vlc。"),
             ("数据管理", f"数据库：{settings.db_path}\n搜索历史、观看历史、收藏记录均存于本地 SQLite"),
             ("系统设置", "主题：深色影视风格  ·  默认窗口：1440 × 900"),
         ]
