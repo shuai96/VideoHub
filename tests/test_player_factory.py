@@ -49,4 +49,4 @@ def test_player_chain_exposes_external_fallback_capabilities():
     external = SystemDefaultPlayer()
     chain = PlayerChain([external])
     assert chain.supports_controls is False
-    assert chain.start("https://example.com/video") is False or chain.supports_controls is False
+    assert external.supports_controls is False
