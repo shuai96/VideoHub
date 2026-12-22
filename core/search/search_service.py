@@ -18,6 +18,7 @@ from core.models import ParsedResource, ResultCategory, SearchResult
 from core.parser.episode_extractor import core_title
 from core.parser.ytdlp_parser import YTDLPParser
 from core.search.bing_provider import BingProvider
+from core.search.baidu_provider import BaiduProvider
 from core.search.ddgr_provider import DDGRProvider, DDGRUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ class SearchService:
                  parser: YTDLPParser | None = None) -> None:
         self.ddgr = DDGRProvider()
         self.bing = BingProvider()
+        self.baidu = BaiduProvider()
         self.parser = parser or YTDLPParser()
         self.force_fallback = force_fallback
 
@@ -162,6 +164,8 @@ class SearchService:
             providers.append(("ddgr", self.ddgr))
         if settings.fallback_search_enabled:
             providers.append(("Bing", self.bing))
+        if self.baidu.is_configured:
+            providers.append(("百度", self.baidu))
 
         tasks = [
             (variant, name, provider)
