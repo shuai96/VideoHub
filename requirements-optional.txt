@@ -1,0 +1,6 @@
+# 可选增强依赖（不安装也不影响基础功能）
+# 动态网页采集：安装后静态 HTML 无法提取元数据时才回退到 Chromium。
+playwright>=1.48,<2
+
+# VLC/libVLC 后端：还需要操作系统安装 VLC/libVLC 运行库。
+python-vlc>=3.0.21203,<4
