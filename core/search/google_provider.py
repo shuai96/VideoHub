@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from threading import Lock
 import re
 from html.parser import HTMLParser
 from html import unescape
@@ -104,8 +105,34 @@ class GoogleProvider:
     def __init__(self, timeout: int | None = None, max_results: int | None = None) -> None:
         self.timeout = timeout or settings.search_timeout
         self.max_results = max_results or settings.search_max_results
+        self._batch_lock = Lock()
+        self._batch_disabled_reason: str | None = None
+
+    def begin_search_batch(self) -> None:
+        """开始一轮搜索；仅在新一轮开始时清除本轮熔断状态。"""
+        with self._batch_lock:
+            self._batch_disabled_reason = None
+
+    @property
+    def is_available(self) -> bool:
+        """当前搜索批次是否仍允许发起 Google 请求。"""
+        with self._batch_lock:
+            return self._batch_disabled_reason is None
+
+    def _disable_for_batch(self, reason: str) -> None:
+        with self._batch_lock:
+            if self._batch_disabled_reason is None:
+                self._batch_disabled_reason = reason
+                logger.warning(
+                    "[google] 本轮搜索已熔断：reason=%s；跳过剩余 Google 查询，"
+                    "其他 Provider 不受影响",
+                    reason,
+                )
 
     def search(self, query: str) -> list[SearchResult]:
+        if not self.is_available:
+            logger.info("[google] 本轮已熔断，跳过查询：%s", query)
+            return []
         normalize_proxy_environment()
         params = {"q": query, "num": str(min(self.max_results, 20)), "hl": "zh-CN"}
         try:
@@ -130,6 +157,8 @@ class GoogleProvider:
 
         page_type = _classify_google_page(response.text)
         if page_type != "search_results_or_unknown":
+            if page_type in {"javascript_required", "consent", "captcha"}:
+                self._disable_for_batch(page_type)
             logger.warning(
                 "[google] 搜索未执行：页面类型=%s HTTP=%d 正文=%d字符；"
                 "跳过该响应并继续使用其他 Provider",
