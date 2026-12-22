@@ -19,7 +19,7 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "query-planner/v1"
-_MAX_VARIANTS = 12
+_MAX_VARIANTS = 16
 
 
 class MediaKind(StrEnum):
@@ -51,7 +51,7 @@ class QueryPlan(BaseModel):
     episode: int | None = Field(default=None, ge=1, le=10000)
     media_kind: MediaKind = MediaKind.UNKNOWN
     language: str = "auto"
-    variants: list[SearchVariant] = Field(default_factory=list, max_length=_MAX_VARIANTS)
+    variants: list[SearchVariant] = Field(default_factory=list, max_length=16)
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     prompt_version: str = PROMPT_VERSION
 
@@ -123,10 +123,20 @@ class QueryPlanner:
         if episode:
             variants.append(SearchVariant(query=f"{title} 第{episode}集", purpose="episode"))
         else:
+            # 兼容原有高召回变体集合；每条变体有明确用途，后续可按 Provider 做定向分发。
             variants.extend([
                 SearchVariant(query=f"{title} 全集", purpose="complete"),
-                SearchVariant(query=f"{title} 完整剧集 播放列表", purpose="playlist"),
+                SearchVariant(query=f"{title} 全部剧集", purpose="complete"),
                 SearchVariant(query=f"{title} 分集列表", purpose="episode-index"),
+                SearchVariant(query=f"{title} 播放列表", purpose="playlist"),
+                SearchVariant(query=f"{title} 每一集 在线观看", purpose="episode-index"),
+                SearchVariant(query=f"{title} 完整版 视频", purpose="complete"),
+                SearchVariant(query=f"{title} 第1集", purpose="episode"),
+                SearchVariant(query=f"{title} 第2集", purpose="episode"),
+                SearchVariant(query=f"{title} 第10集", purpose="episode"),
+                SearchVariant(query=f"{title} 第20集", purpose="episode"),
+                SearchVariant(query=f"{title} 第一季 全集", purpose="season"),
+                SearchVariant(query=f"{title} season episodes", purpose="season"),
             ])
         if year:
             variants.append(SearchVariant(query=f"{title} {year}", purpose="year"))
