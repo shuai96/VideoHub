@@ -30,6 +30,17 @@ class Settings(BaseSettings):
     # 可播放验证循环：最多探测的视频候选条数（资讯/作品不计数）
     search_max_candidates: int = Field(default=600, ge=1, le=2000)
 
+    # Query Planner：规则模式始终可用，LLM 仅作为可选查询扩展器。
+    query_llm_enabled: bool = Field(default=False)
+    query_llm_base_url: str = Field(default="https://api.openai.com/v1")
+    query_llm_model: str = Field(default="gpt-4o-mini")
+    query_llm_timeout: int = Field(default=15, ge=3, le=90)
+
+    # 合规页面采集：默认关闭，启用后仍必须遵守 robots 和域名速率限制。
+    crawler_enabled: bool = Field(default=False)
+    crawler_max_pages: int = Field(default=30, ge=1, le=100)
+    crawler_timeout: int = Field(default=12, ge=3, le=60)
+
     # 解析：优先 venv 内的 yt-dlp（通常比系统版新，提取器修复更全）
     ytdlp_path: str = Field(default_factory=lambda: (
         str(PROJECT_ROOT / ".venv" / "bin" / "yt-dlp")
