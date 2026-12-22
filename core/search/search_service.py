@@ -245,6 +245,33 @@ class SearchService:
                         max_pages=settings.crawler_max_pages,
                     )
                     pages = asyncio.run(crawler.crawl_many(crawl_targets))
+                    # 静态采集未拿到有效标题/描述时，再按需启动 Playwright；
+                    # Playwright 是可选依赖，缺失或浏览器不可用时不影响搜索主流程。
+                    dynamic_targets = [
+                        page.url for page in pages
+                        if page.error or (not page.title and not page.description)
+                    ][:settings.crawler_max_pages]
+                    if dynamic_targets:
+                        try:
+                            from core.crawler.playwright_crawler import PlaywrightCrawler
+                            dynamic_pages = asyncio.run(PlaywrightCrawler(
+                                timeout=settings.crawler_timeout,
+                                max_pages=settings.crawler_max_pages,
+                                concurrency=2,
+                            ).crawl_many(dynamic_targets))
+                            dynamic_by_url = {page.url: page for page in dynamic_pages}
+                            pages = [
+                                dynamic_by_url.get(page.url, page)
+                                if (page.error or (not page.title and not page.description))
+                                and not dynamic_by_url.get(page.url, page).error
+                                else page
+                                for page in pages
+                            ]
+                            logger.info("Playwright 动态采集完成：%d/%d",
+                                        sum(not page.error for page in dynamic_pages),
+                                        len(dynamic_pages))
+                        except Exception as exc:
+                            logger.warning("Playwright 不可用，保留静态采集结果：%s", exc)
                     metadata_by_url = {page.url: page for page in pages}
                     for item in unique_results:
                         page = metadata_by_url.get(item.url)
