@@ -138,6 +138,11 @@ class MpvPlayer:
     def is_running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
+    @property
+    def ended(self) -> bool:
+        """仅在 MPV 明确报告 EOF 时认为播放结束，避免缓冲触发自动连播。"""
+        return bool(self.get_property("eof-reached"))
+
     def _command(self, *args: Any) -> dict[str, Any] | None:
         if not self._sock:
             return None
