@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt, QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QMainWindow, QPushButton, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from app.config import PROJECT_ROOT, settings
@@ -231,6 +231,7 @@ class MainWindow(QMainWindow):
         home = HomePage()
         home.search_requested.connect(self._on_home_search)
         home.navigate_requested.connect(self.navigate)
+        home.continue_requested.connect(self._on_continue_watching)
         self.home_page = home
         self._add_page("home", home)
 
@@ -247,15 +248,16 @@ class MainWindow(QMainWindow):
 
         self.library_page = LibraryPage(self.state, "library")
         self.library_page.work_opened.connect(lambda: self.navigate("detail"))
-        self._add_page("library", self.library_page)
-
         self.history_page = LibraryPage(self.state, "history")
         self.history_page.play_requested.connect(self._on_play_requested)
-        self._add_page("history", self.history_page)
-
         self.favorites_page = LibraryPage(self.state, "favorites")
         self.favorites_page.work_opened.connect(lambda: self.navigate("detail"))
-        self._add_page("favorites", self.favorites_page)
+        self.personal_center = QTabWidget()
+        self.personal_center.setObjectName("personal_center_tabs")
+        self.personal_center.addTab(self.library_page, "影视库")
+        self.personal_center.addTab(self.history_page, "播放历史")
+        self.personal_center.addTab(self.favorites_page, "收藏")
+        self._add_page("library", self.personal_center)
         self._add_page("settings", SettingsPage())
 
         right_layout.addWidget(self.stack)
@@ -406,6 +408,22 @@ class MainWindow(QMainWindow):
         self.detail_page.show_lookup_error(message)
         self.detail_page.original_label.setText("真实资源解析失败")
         self.detail_page.completeness_label.setText(message)
+
+    def _on_continue_watching(self, title: str, season: int, number: int) -> None:
+        try:
+            from database import repository as repo
+            work = repo.load_work(title)
+            if work is None:
+                self.detail_page.show_lookup_error("本地影视记录不存在，请重新搜索。")
+                self.navigate("detail")
+                return
+            self.state.set_work(work)
+            self.navigate("player")
+            self.player_page.play_episode(season, number)
+        except Exception as exc:
+            logger.exception("继续观看失败")
+            self.detail_page.show_lookup_error(str(exc))
+            self.navigate("detail")
 
     def _on_play_requested(self, season: int, number: int) -> None:
         self.navigate("player")
