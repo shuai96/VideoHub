@@ -53,6 +53,7 @@ class PlayerPage(QWidget):
         self._work: Work | None = None
         self._current: tuple[int, int] | None = None
         self._current_url: str | None = None
+        self._current_resources = []
         self._fullscreen = False
         self._auto_advanced_current = False
         self._progress_timer = QTimer(self)
@@ -94,6 +95,10 @@ class PlayerPage(QWidget):
         self.play_pause_btn = QPushButton("⏸ 暂停")
         self.next_btn = QPushButton("下一集 ⏭")
         self.speed_btn = QPushButton("1.0x")
+        self.resource_combo = QComboBox()
+        self.resource_combo.setMinimumWidth(180)
+        self.resource_combo.setPlaceholderText("选择播放线路")
+        self.resource_combo.currentIndexChanged.connect(self._on_resource_changed)
         self.fullscreen_btn = QPushButton("全屏")
         self.stop_btn = QPushButton("停止")
         self.favorite_btn = QPushButton("☆ 收藏")
@@ -116,6 +121,7 @@ class PlayerPage(QWidget):
         controls.addWidget(self.play_pause_btn)
         controls.addWidget(self.next_btn)
         controls.addWidget(self.speed_btn)
+        controls.addWidget(self.resource_combo)
         controls.addWidget(self.fullscreen_btn)
         controls.addStretch(1)
         controls.addWidget(self.time_label)
@@ -191,7 +197,8 @@ class PlayerPage(QWidget):
         if not ep or not ep.is_playable:
             logger.warning("第%d集无可播放资源", number)
             return
-        resource = next((r for r in ep.resources if r.playable), None)
+        resources = [r for r in ep.resources if r.playable]
+        resource = resources[0] if resources else None
         if not resource:
             logger.warning("第%d集没有可交给 MPV 解析的资源", number)
             return
@@ -203,6 +210,16 @@ class PlayerPage(QWidget):
         self._current = (season, number)
         self._auto_advanced_current = False
         self._current_url = resource.url
+        self._current_resources = resources
+        self.resource_combo.blockSignals(True)
+        self.resource_combo.clear()
+        for index, item in enumerate(resources, start=1):
+            self.resource_combo.addItem(
+                f"线路 {index} · {item.platform.label}", index - 1
+            )
+        self.resource_combo.setCurrentIndex(0)
+        self.resource_combo.setEnabled(len(resources) > 1)
+        self.resource_combo.blockSignals(False)
         self.video_placeholder.hide()
         from database import repository as repo
         episode_id = repo.get_episode_id(season, number, self._work.title)
@@ -211,7 +228,16 @@ class PlayerPage(QWidget):
         self.video_widget.setAttribute(Qt.WA_NativeWindow, True)
         self.player.wid = int(self.video_widget.winId())
 
-        if self.player.start(resource.url, start_time=start_time, use_ytdl=True):
+        if self.player.is_running:
+            # 同一 MPV 进程内切换剧集，不通过 start() 触发 stop()/重启。
+            self.player.load_url(resource.url, use_ytdl=True)
+            if start_time > 0:
+                QTimer.singleShot(1200, lambda pos=start_time: self.player.seek(pos))
+            started = True
+        else:
+            started = self.player.start(resource.url, start_time=start_time, use_ytdl=True)
+
+        if started:
             self._progress_timer.start(1000)
             self.play_pause_btn.setText("⏸ 暂停")
             self.speed_btn.setText(f"{self.player.speed:g}x")
@@ -225,6 +251,26 @@ class PlayerPage(QWidget):
             self._current_url = None
             self.video_placeholder.setText("MPV 启动失败\n请检查 mpv 是否安装、播放地址是否有效")
             self.video_placeholder.show()
+
+    def _on_resource_changed(self, index: int) -> None:
+        if index < 0 or index >= len(self._current_resources) or not self._current:
+            return
+        if not self.player.is_running:
+            return
+        resource = self._current_resources[index]
+        if resource.url == self._current_url:
+            return
+        position = self.player.time_pos
+        was_paused = self.player.paused
+        speed = self.player.speed
+        self._save_progress(position, self.player.duration)
+        self._current_url = resource.url
+        # 线路切换复用现有 MPV 进程，加载成功后恢复原播放位置。
+        self.player.load_url(resource.url, use_ytdl=True)
+        self.player.set_speed(speed)
+        QTimer.singleShot(1200, lambda pos=position: self.player.seek(pos))
+        if was_paused:
+            QTimer.singleShot(1200, lambda: self.player.set_pause(True))
 
     def _highlight(self, season: int, number: int) -> None:
         for i in range(self.episode_list.count()):
@@ -493,6 +539,9 @@ class PlayerPage(QWidget):
         self.seek_slider.setValue(0)
         self._current = None
         self._current_url = None
+        self._current_resources = []
+        self.resource_combo.clear()
+        self.resource_combo.setEnabled(False)
         self.favorite_btn.setText("☆ 收藏")
 
     def stop_playback(self) -> None:
@@ -504,6 +553,9 @@ class PlayerPage(QWidget):
         self.player.stop()
         self._current = None
         self._current_url = None
+        self._current_resources = []
+        self.resource_combo.clear()
+        self.resource_combo.setEnabled(False)
         self.play_pause_btn.setText("▶ 播放")
         self.title_label.setText(f"播放 · {self._work.title}" if self._work else "视频播放")
         self.retry_btn.setVisible(False)
