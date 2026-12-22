@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from app.config import settings
@@ -28,7 +29,9 @@ def parse_resources(urls: list[str], default_season: int | None = None,
 
 
 def parse_resources_grouped(urls: list[str], default_season: int | None = None,
-                            max_workers: int | None = None
+                            max_workers: int | None = None,
+                            progress_cb: Callable[[int, int], None] | None = None,
+                            result_cb: Callable[[str, list[ParsedResource]], None] | None = None
                             ) -> dict[str, list[ParsedResource]]:
     """按源页 URL 分组返回解析结果：{输入URL: [该页解析/展开出的资源]}。
 
@@ -40,43 +43,39 @@ def parse_resources_grouped(urls: list[str], default_season: int | None = None,
     playlist = PlaylistParser()
     workers = max_workers or settings.max_parse_workers
 
-    # 1) 并行解析每个页面（单页拿到元数据/直链，合集拿到 _type=playlist）。
-    singles: list[ParsedResource] = []
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futures = {ex.submit(parser.parse, u, default_season): u for u in urls}
-        for fut in as_completed(futures):
-            u = futures[fut]
-            try:
-                singles.append(fut.result())
-            except Exception as exc:
-                logger.warning("页面解析异常 %s：%s", u, exc)
-                singles.append(ParsedResource(url=u, error=str(exc)))
-
-    # 2) 并行展开合集页。
-    playlist_urls = [r.url for r in singles if r.raw.get("is_playlist")]
-    expanded: dict[str, list[ParsedResource]] = {}
-    if playlist_urls:
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = {ex.submit(playlist.parse_playlist, u, default_season): u
-                       for u in playlist_urls}
-            for fut in as_completed(futures):
-                u = futures[fut]
-                try:
-                    expanded[u] = fut.result()
-                except Exception as exc:
-                    logger.warning("合集展开失败 %s：%s", u, exc)
-                    expanded[u] = []
-
-    # 3) 汇总：合集用展开后的分集替换；展开失败则保留原资源作为整体入口。
+    # 每个页面独立完成解析（合集则先展开），完成一个就回调一次。
+    # UI 因此可以准确展示验证进度，并且只收到已经完成验证的资源。
     grouped: dict[str, list[ParsedResource]] = {}
-    for res in singles:
-        if res.raw.get("is_playlist"):
-            entries = expanded.get(res.url) or []
-            if entries:
-                grouped[res.url] = entries
-                continue
-            logger.info("合集未能展开为分集，保留整体资源：%s", res.url)
-        grouped[res.url] = [res]
+    completed = 0
+
+    def parse_one(url: str) -> tuple[str, list[ParsedResource]]:
+        try:
+            parsed = parser.parse(url, default_season)
+            if parsed.raw.get("is_playlist"):
+                entries = playlist.parse_playlist(url, default_season)
+                if entries:
+                    return url, entries
+            return url, [parsed]
+        except Exception as exc:
+            logger.warning("页面解析异常 %s：%s", url, exc)
+            return url, [ParsedResource(url=url, error=str(exc))]
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futures = {ex.submit(parse_one, url): url for url in urls}
+        for fut in as_completed(futures):
+            url = futures[fut]
+            try:
+                parsed_url, entries = fut.result()
+            except Exception as exc:
+                logger.warning("页面解析任务异常 %s：%s", url, exc)
+                parsed_url, entries = url, [ParsedResource(url=url, error=str(exc))]
+            grouped[parsed_url] = entries
+            completed += 1
+            if result_cb:
+                result_cb(parsed_url, entries)
+            if progress_cb:
+                progress_cb(completed, len(urls))
+
     logger.info("资源解析完成：%d 个页面 → %d 条分集资源",
                 len(urls), sum(len(v) for v in grouped.values()))
     return grouped
