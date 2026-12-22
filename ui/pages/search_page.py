@@ -64,23 +64,44 @@ class SearchPage(QWidget):
         if query:
             self._on_search_clicked()
 
-    def on_results(self, results: list[SearchResult], examined: int | None = None) -> None:
-        if results:
-            extra = f"（已探测 {examined} 条视频候选）" if examined is not None else ""
-            self.status.setText(f"找到 {len(results)} 个可播放源{extra}，双击查看影视详情")
-        else:
-            extra = f"已探测 {examined} 条视频候选，" if examined is not None else ""
-            self.status.setText(f"{extra}未找到可播放源。可换个剧名或稍后重试。")
-        self._results_data = []
-        for r in results:
+    def _render_results(self, results: list[SearchResult]) -> None:
+        self.results.clear()
+        self._results_data = list(results)
+        for result in results:
             badge = {
                 ResultCategory.WORK: "作品", ResultCategory.COLLECTION: "合集",
-                ResultCategory.RESOURCE: "资源", ResultCategory.INFO: "资讯",
-            }.get(r.category, "其他")
-            item = QListWidgetItem(f"[{badge}] [{r.platform.label}] {r.title}")
-            item.setToolTip(f"{r.url}\n{r.snippet}")
+                ResultCategory.RESOURCE: "视频", ResultCategory.INFO: "资讯",
+            }.get(result.category, "其他")
+            verified = "✓ 可播放" if result.raw.get("verified_playable") else "待验证"
+            item = QListWidgetItem(
+                f"[{badge}] [{result.platform.label}] {result.title}  ·  {verified}"
+            )
+            item.setToolTip(f"{result.url}\n{result.snippet}")
             self.results.addItem(item)
-            self._results_data.append(r)
+
+    def on_candidates(self, results: list[SearchResult]) -> None:
+        """搜索引擎候选先展示，播放验证在后台继续。"""
+        self._render_results(results)
+        self.status.setText(
+            f"已找到 {len(results)} 个视频页面，正在验证播放源；"
+            "双击任意结果可查看详情。"
+        )
+
+    def on_results(self, results: list[SearchResult], examined: int | None = None,
+                   playable_count: int | None = None) -> None:
+        self._render_results(results)
+        count = len(results)
+        playable = playable_count if playable_count is not None else count
+        if count:
+            self.status.setText(
+                f"搜索完成：展示 {count} 个视频页面，其中 {playable} 个已验证可播放；"
+                "双击查看详情。"
+            )
+        else:
+            extra = f"已探测 {examined} 条视频候选，" if examined is not None else ""
+            self.status.setText(
+                f"{extra}没有找到可展示的视频页面。可换个剧名或稍后重试。"
+            )
 
     def on_error(self, message: str) -> None:
         self.status.setText(f"搜索失败：{message}")
