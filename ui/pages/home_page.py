@@ -24,6 +24,7 @@ _FEATURE_ENTRIES = [
 class HomePage(QWidget):
     search_requested = Signal(str)
     navigate_requested = Signal(str)
+    continue_requested = Signal(str, int, int)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -78,7 +79,7 @@ class HomePage(QWidget):
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
-        t = QLabel("最近搜索")
+        t = QLabel("继续观看")
         t.setObjectName("section_title")
         layout.addWidget(t)
         self.recent_layout = layout
@@ -88,18 +89,25 @@ class HomePage(QWidget):
         return card
 
     def _fill_recent(self) -> None:
-        recent = self._recent_searches()
+        recent = self._recent_watches()
         if not recent:
-            empty = QLabel("暂无搜索记录")
+            empty = QLabel("暂无观看记录")
             empty.setObjectName("card_subtitle")
             self.recent_layout.addWidget(empty)
             return
-        # 每一条真实历史记录都可点击直接重搜，不存在写死的剧名白名单。
-        for query in recent:
-            btn = QPushButton(query)
+        for row in recent:
+            title = row["title"]
+            season, number = row["season"], row["number"]
+            position = _fmt(row["position"] or 0)
+            duration = _fmt(row["duration"] or 0)
+            label = f"{title}  ·  S{season}E{number:02d}  ·  {position}/{duration}"
+            btn = QPushButton(label)
             btn.setObjectName("nav_container")
-            btn.setToolTip(f"重新搜索：{query}")
-            btn.clicked.connect(lambda checked=False, q=query: self.search_requested.emit(q))
+            btn.setToolTip(f"继续观看：{label}")
+            btn.clicked.connect(
+                lambda checked=False, t=title, s=season, n=number:
+                    self.continue_requested.emit(t, s, n)
+            )
             self.recent_layout.addWidget(btn)
 
     def _make_feature_card(self) -> QFrame:
