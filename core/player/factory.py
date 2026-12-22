@@ -8,6 +8,7 @@ from typing import Any
 from core.player.libmpv_player import LibMpvPlayer
 from core.player.mpv_player import MpvPlayer
 from core.player.system_player import SystemDefaultPlayer
+from core.player.vlc_player import VLCPlayer
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +92,8 @@ class PlayerChain:
 
 
 def create_player() -> PlayerChain:
-    """Windows: libmpv → 系统默认；Linux: libmpv → MPV IPC → 系统默认。"""
-    backends: list[Any] = [LibMpvPlayer()]
+    """Windows: libmpv → libVLC → 系统默认；Linux: libmpv → libVLC → MPV IPC → 系统默认。"""
+    backends: list[Any] = [LibMpvPlayer(), VLCPlayer()]
     if sys.platform.startswith("linux"):
         backends.append(MpvPlayer())
     backends.append(SystemDefaultPlayer())
