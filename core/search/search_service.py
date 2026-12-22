@@ -133,12 +133,14 @@ class SearchService:
     def search_playable(self, query: str, max_candidates: int | None = None,
                         progress_cb: Callable[[str], None] | None = None,
                         cancel_event: Event | None = None,
-                        results_cb: Callable[[list[SearchResult]], None] | None = None
+                        results_cb: Callable[[list[SearchResult]], None] | None = None,
+                        validation_progress_cb: Callable[[int, int, int], None] | None = None
                         ) -> PlayableSearchOutcome:
         """只返回真实可播放的源；找不到就换查询变体循环，直到找到或探满上限。
 
         - 资讯/作品条目不展示、不计数，仅留在 context 供元数据识别。
         - 视频候选先按剧名过滤干扰项，再用 yt-dlp 实际验证可播放性。
+        - 仅在单页验证成功后推送到 UI；验证进度按完成页面数实时回报。
         - 每个通用变体都并发查询 ddgr 与 Bing，不限定具体视频平台。
         """
         from core.episodes.episode_service import EpisodeService
@@ -210,21 +212,29 @@ class SearchService:
             logger.info("全网检索收集 %d 条线索，剧集相关视频页 %d 条（候选上限 %d）",
                         len(unique_results), len(candidates), cap)
 
-            # 先把搜索引擎找到的真实视频页面交给 UI 展示，不要等全部
-            # yt-dlp 逐页解析完成；否则用户会看到搜索计数完成但结果区一直空白。
-            if results_cb and candidates and not (cancel_event and cancel_event.is_set()):
-                results_cb(list(candidates))
-
             if candidates and not (cancel_event and cancel_event.is_set()):
-                grouped = parse_resources_grouped([result.url for result in candidates])
-                for result in candidates:
-                    entries = grouped.get(result.url, [])
+                by_url = {result.url: result for result in candidates}
+
+                def on_page_verified(url: str, entries: list[ParsedResource]) -> None:
+                    result = by_url.get(url)
                     outcome.parsed.extend(entries)
-                    if any(item.playable for item in entries):
+                    if result is not None and any(item.playable for item in entries):
                         result.raw["verified_playable"] = True
                         outcome.playable.append(result)
+                        if results_cb:
+                            results_cb(self.mixed_sort(list(outcome.playable)))
+
+                def on_validation_progress(done: int, total: int) -> None:
+                    if validation_progress_cb:
+                        validation_progress_cb(done, total, len(outcome.playable))
+
+                grouped = parse_resources_grouped(
+                    [result.url for result in candidates],
+                    progress_cb=on_validation_progress,
+                    result_cb=on_page_verified,
+                )
                 logger.info("资源解析完成：%d 个页面中 %d 个可播放",
-                            len(candidates), len(outcome.playable))
+                            len(grouped), len(outcome.playable))
 
         if progress_cb:
             progress_cb(
