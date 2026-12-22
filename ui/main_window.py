@@ -281,7 +281,11 @@ class MainWindow(QMainWindow):
         if page is None or btn is None:
             return
         self.stack.setCurrentWidget(page)
-        if key in ("library", "history", "favorites"):
+        if key == "library":
+            # 个人中心由影视库、播放历史、收藏三个标签组成。
+            for child in (self.library_page, self.history_page, self.favorites_page):
+                child.refresh()
+        elif key in ("history", "favorites"):
             refresh = getattr(page, "refresh", None)
             if callable(refresh):
                 refresh()
