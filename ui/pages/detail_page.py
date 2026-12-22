@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from core.episodes.episode_service import EpisodeService
 from core.models import Work
@@ -30,7 +30,7 @@ class PosterWidget(QFrame):
 
 
 class DetailPage(QWidget):
-    view_episodes_requested = Signal()
+    play_requested = Signal(int, int)
 
     def __init__(self, state: AppState, parent=None) -> None:
         super().__init__(parent)
@@ -49,6 +49,16 @@ class DetailPage(QWidget):
         self.title_label.setObjectName("page_title")
         root.addWidget(self.title_label)
 
+        self.lookup_status = QLabel("输入影视名称，搜索后将在此展示影视详情。")
+        self.lookup_status.setObjectName("page_subtitle")
+        self.lookup_status.setWordWrap(True)
+        root.addWidget(self.lookup_status)
+        self.lookup_progress = QProgressBar()
+        self.lookup_progress.setRange(0, 0)
+        self.lookup_progress.setFormat("等待搜索")
+        self.lookup_progress.hide()
+        root.addWidget(self.lookup_progress)
+
         top = QHBoxLayout()
         top.setSpacing(28)
         self.poster = PosterWidget("??")
@@ -66,10 +76,10 @@ class DetailPage(QWidget):
         self.completeness_label = QLabel("")
         self.completeness_label.setObjectName("card_subtitle")
         self.completeness_label.setWordWrap(True)
-        self.view_btn = QPushButton("查看剧集列表 →")
+        self.view_btn = QPushButton("立即播放 →")
         self.view_btn.setObjectName("primary_button")
         self.view_btn.setFixedWidth(180)
-        self.view_btn.clicked.connect(self.view_episodes_requested.emit)
+        self.view_btn.clicked.connect(self._play_first_episode)
         self.view_btn.setEnabled(False)
         info.addWidget(self.original_label)
         info.addWidget(self.meta_label)
@@ -128,11 +138,51 @@ class DetailPage(QWidget):
         self.source_label.setText(
             "已识别平台：" + "、".join(sorted(platforms)) if platforms else "尚未解析到资源来源"
         )
-        self.view_btn.setEnabled(True)
+        self.view_btn.setEnabled(any(ep.is_playable for ep in work.sorted_episodes()))
+        self.lookup_progress.hide()
+        self.lookup_status.setText("影视信息已整理；剧集资源来自已验证的可播放页面。")
+
+    def begin_lookup(self, query: str) -> None:
+        self._show_empty()
+        self.title_label.setText(query)
+        self.original_label.setText("正在并发检索影视信息与播放资源…")
+        self.lookup_status.setText(f"正在检索：{query}")
+        self.lookup_progress.setRange(0, 0)
+        self.lookup_progress.setFormat("正在搜索多个来源…")
+        self.lookup_progress.show()
+
+    def set_lookup_status(self, message: str) -> None:
+        self.lookup_status.setText(message)
+
+    def set_verified_count(self, count: int) -> None:
+        self.lookup_status.setText(f"已确认 {count} 个可播放资源页面，正在整理详情…")
+
+    def set_validation_progress(self, done: int, total: int, success: int) -> None:
+        self.lookup_progress.setRange(0, max(1, total))
+        self.lookup_progress.setValue(min(done, total))
+        self.lookup_progress.setFormat(f"资源验证：{done}/{total} · 成功 {success} 条")
+        self.lookup_status.setText(f"正在验证资源；只有验证成功的线路会进入详情（{success} 条）。")
+
+    def finish_lookup(self, work) -> None:
+        self.lookup_progress.hide()
+        if work is None:
+            self.lookup_status.setText("没有检索到影视信息或可播放资源，请更换关键词重试。")
+
+    def show_lookup_error(self, message: str) -> None:
+        self.lookup_progress.hide()
+        self.lookup_status.setText(f"搜索失败：{message}")
+
+    def _play_first_episode(self) -> None:
+        work = self.state.work
+        if not work:
+            return
+        first = next((ep for ep in work.sorted_episodes() if ep.is_playable), None)
+        if first:
+            self.play_requested.emit(first.season, first.number)
 
     def _show_empty(self) -> None:
         self.title_label.setText("影视详情")
-        self.original_label.setText("请先在全网搜索中选择一部影视作品")
+        self.original_label.setText("请在顶部搜索框输入电影、电视剧或动漫名称")
         self.meta_label.setText("")
         self.synopsis_label.setText("")
         self.completeness_label.setText("")
