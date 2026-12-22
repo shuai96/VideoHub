@@ -35,7 +35,7 @@ VideoHub 是 Windows / Linux 桌面影视发现、资源检索、剧集整理和
 
 ## 4. 播放页 · 核心体验
 ### 播放
-- 当前后端链：Windows 为 libmpv → libVLC → 系统默认应用；Linux 为 libmpv → libVLC → MPV CLI/IPC → 系统默认应用。libVLC 需要可选 python-vlc 绑定及系统 VLC 运行库。
+- 当前后端链：Windows 为 libmpv → libVLC → 系统默认应用；Linux 为 libmpv → MPV CLI/IPC → libVLC → 系统默认应用。libVLC 需要可选 python-vlc 绑定及系统 VLC 运行库。
 - Windows 与 Linux 采用平台适配器；UI 和业务层不直接调用 OS 专属 API。
 - 播放器不可用时给出依赖检测和安装指引。
 
