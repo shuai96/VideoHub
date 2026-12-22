@@ -57,6 +57,57 @@ class TMDbProvider:
                 logger.exception("TMDb %s 搜索失败", media_type)
         return results
 
+    def discover(self, category: str = "all", *, latest: bool = False,
+                 limit: int = 8) -> list[dict[str, Any]]:
+        """读取热门/最新影视目录；无 Token 时返回空列表，不构造演示数据。"""
+        if not self.is_configured:
+            return []
+        if latest:
+            paths = ["/movie/now_playing", "/tv/on_the_air"]
+            params = {"language": "zh-CN", "page": 1}
+            payloads = [(path, self._get(path, params)) for path in paths]
+        elif category == "movie":
+            payloads = [("/discover/movie", self._get(
+                "/discover/movie", {"sort_by": "popularity.desc", "language": "zh-CN"}
+            ))]
+        elif category == "series":
+            payloads = [("/discover/tv", self._get(
+                "/discover/tv", {"sort_by": "popularity.desc", "language": "zh-CN"}
+            ))]
+        elif category == "anime":
+            payloads = [("/discover/tv", self._get(
+                "/discover/tv", {"with_genres": "16", "with_original_language": "ja",
+                                 "sort_by": "popularity.desc", "language": "zh-CN"}
+            ))]
+        elif category == "variety":
+            payloads = [("/discover/tv", self._get(
+                "/discover/tv", {"with_genres": "10764", "sort_by": "popularity.desc",
+                                 "language": "zh-CN"}
+            ))]
+        else:
+            payloads = [("/trending/all/week", self._get(
+                "/trending/all/week", {"language": "zh-CN"}
+            ))]
+        normalized: list[dict[str, Any]] = []
+        for path, payload in payloads:
+            for item in payload.get("results", []):
+                media_type = item.get("media_type") or (
+                    "movie" if "/movie/" in path or path == "/discover/movie" else "tv"
+                )
+                title = item.get("title") or item.get("name") or ""
+                if not title:
+                    continue
+                date_value = item.get("release_date") or item.get("first_air_date") or ""
+                normalized.append({
+                    "id": item.get("id"),
+                    "title": title,
+                    "year": date_value[:4] if isinstance(date_value, str) else "",
+                    "media_type": media_type,
+                    "poster_url": f"https://image.tmdb.org/t/p/w342{item['poster_path']}"
+                                  if item.get("poster_path") else "",
+                })
+        return normalized[:max(1, min(limit, 20))]
+
     def details(self, media_type: str, item_id: int) -> dict[str, Any]:
         if media_type not in {"movie", "tv"}:
             raise ValueError("TMDb media_type must be movie or tv")
