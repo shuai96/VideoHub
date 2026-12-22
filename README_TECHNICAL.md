@@ -105,11 +105,12 @@ Work
 定义 PlayerBackend Protocol：open、play、pause、stop、seek、position、duration、set_volume、set_speed、select_audio_track、select_subtitle_track、events。
 
 当前代码实际播放器回退链：
-1. MPV/libmpv：优先使用嵌入式播放器。
-2. Linux：libmpv 不可用时回退 MPV CLI/IPC。
-3. 最终回退到 OS 默认应用：Windows 使用系统 URL/文件关联；Linux 使用系统默认打开方式。此模式是外部播放降级，不承诺应用内进度、线路切换或自动连播。
+1. Windows：libmpv → libVLC → 系统默认应用。
+2. Linux：libmpv → libVLC → MPV CLI/IPC → 系统默认应用。
+3. libVLC 通过可选 python-vlc 绑定加载；系统必须另行安装 VLC/libVLC 运行库。Linux 嵌入使用 X11 窗口句柄，Wayland 下依赖 XWayland。
+4. Playwright 动态采集通过可选 Chromium，在静态页面没有提取到有效元数据时作为二级回退；只处理搜索已发现的公开 URL，并执行 robots 与同源请求限制。
 
-VLC/libVLC 目前仅为后续评估选项，尚未实现，也不属于当前播放器回退链。Windows libmpv DLL 尚未随安装包打包，需由运行环境提供；真实 Windows/Linux 播放仍需在目标机器验收。一个播放会话只拥有一个播放器实例；切换集数和线路优先调用后端 load/open，不重建进程；全屏不停止、不重启播放器。
+可选依赖安装：`pip install -r requirements-optional.txt`；动态采集还需 `playwright install chromium`。缺少可选依赖时自动跳过对应后端。系统默认应用模式不承诺应用内进度、线路切换或自动连播。Windows libmpv DLL 尚未随安装包打包；真实 Windows/Linux 播放仍需在目标机器验收。一个播放会话只拥有一个播放器实例；切换集数和线路优先调用后端 load/open，不重建进程；全屏不停止、不重启播放器。
 
 ## 7. 数据库与迁移
 建议表：works、metadata_records、seasons、episodes、resources、resource_verifications、watch_progress、favorites、search_history、provider_runs、query_plans。
