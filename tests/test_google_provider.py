@@ -104,3 +104,33 @@ def test_google_provider_identifies_javascript_retry_page(monkeypatch, caplog):
         assert GoogleProvider().search("安家") == []
     assert "页面类型=javascript_required" in caplog.text
     assert "跳过该响应" in caplog.text
+
+
+def test_google_provider_circuit_breaks_remaining_queries_for_batch(monkeypatch, caplog):
+    import logging
+    import core.search.google_provider as module
+
+    class JavaScriptRetryResponse(FakeResponse):
+        text = """<html><body><noscript>
+        <meta http-equiv="refresh" content="0;url=/httpservice/retry/enablejs">
+        </noscript></body></html>"""
+
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(kwargs["params"]["q"])
+        return JavaScriptRetryResponse()
+
+    monkeypatch.setattr(module.httpx, "get", fake_get)
+    provider = GoogleProvider()
+    provider.begin_search_batch()
+
+    with caplog.at_level(logging.WARNING):
+        assert provider.search("安家") == []
+    assert provider.is_available is False
+    assert provider.search("安家 第1集") == []
+    assert calls == ["安家"]
+    assert "本轮搜索已熔断" in caplog.text
+
+    provider.begin_search_batch()
+    assert provider.is_available is True
