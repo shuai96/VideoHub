@@ -24,20 +24,15 @@ from ui.pages.home_page import HomePage
 from ui.pages.library_page import LibraryPage
 from ui.pages.placeholder_page import PlaceholderPage
 from ui.pages.player_page import PlayerPage
-from ui.pages.search_page import SearchPage
 from ui.pages.settings_page import SettingsPage
 
 logger = logging.getLogger(__name__)
 
 NAV_ITEMS = [
     ("home", "🏠  发现 / 首页"),
-    ("search", "🔍  全网搜索"),
-    ("library", "📚  影视库"),
+    ("library", "👤  个人中心"),
     ("detail", "🎬  影视详情"),
-    ("episodes", "📺  剧集管理"),
     ("player", "▶  播放"),
-    ("history", "🕐  观看历史"),
-    ("favorites", "⭐  我的收藏"),
     ("settings", "⚙  设置"),
 ]
 
@@ -239,13 +234,8 @@ class MainWindow(QMainWindow):
         self.home_page = home
         self._add_page("home", home)
 
-        self.search_page = SearchPage()
-        self.search_page.search_requested.connect(self._on_search_requested)
-        self.search_page.open_detail_requested.connect(self._on_open_detail)
-        self._add_page("search", self.search_page)
-
         self.detail_page = DetailPage(self.state)
-        self.detail_page.view_episodes_requested.connect(lambda: self.navigate("episodes"))
+        self.detail_page.play_requested.connect(self._on_play_requested)
         self._add_page("detail", self.detail_page)
 
         self.episode_page = EpisodePage(self.state)
@@ -299,14 +289,13 @@ class MainWindow(QMainWindow):
     def _on_top_search(self) -> None:
         query = self.top_input.text().strip()
         if query:
-            self.navigate("search")
-            self.search_page.set_query(query)
+            self._on_home_search(query)
 
     def _on_home_search(self, query: str) -> None:
-        self.navigate("search")
         if query:
             self.top_input.setText(query)
-            self.search_page.set_query(query)
+            self.navigate("detail")
+            self._on_search_requested(query)
         else:
             self.top_input.setFocus()
 
@@ -333,7 +322,8 @@ class MainWindow(QMainWindow):
             self._active_search_task.cancel()
         self._search_generation += 1
         generation = self._search_generation
-        self.search_page.status.setText("正在搜索并验证可播放源，找不到会自动翻页继续…")
+        self.navigate("detail")
+        self.detail_page.begin_lookup(query)
         task = _SearchTask(query, generation)
         task.signals.finished.connect(self._on_search_finished)
         task.signals.failed.connect(self._on_search_failed)
@@ -355,17 +345,17 @@ class MainWindow(QMainWindow):
 
     def _on_search_progress(self, generation: int, message: str) -> None:
         if generation == self._search_generation:
-            self.search_page.status.setText(message)
+            self.detail_page.set_lookup_status(message)
 
     def _on_verified_results(self, generation: int, results: list[SearchResult]) -> None:
         if generation == self._search_generation:
-            # 这里收到的列表只包含已经解析并确认可播放的页面。
-            self.search_page.on_verified_results(results)
+            # 只统计已验证成功的页面，不在独立搜索页展示候选结果。
+            self.detail_page.set_verified_count(len(results))
 
     def _on_validation_progress(self, generation: int, done: int,
                                 total: int, success: int) -> None:
         if generation == self._search_generation:
-            self.search_page.on_validation_progress(done, total, success)
+            self.detail_page.set_validation_progress(done, total, success)
 
     def _on_search_finished(self, generation: int, outcome) -> None:
         if generation != self._search_generation:
@@ -375,41 +365,26 @@ class MainWindow(QMainWindow):
         self._active_search_task = None
         self.cancel_search_button.setEnabled(False)
         self._last_outcome = outcome
-        # 最终列表严格使用验证成功的资源，不展示未验证或验证失败的候选。
-        self.search_page.on_results(
-            list(outcome.playable), examined=outcome.examined,
-            playable_count=len(outcome.playable),
+        # 搜索完成后直接构建影视详情，不进入独立搜索结果页。
+        if not outcome.context:
+            self.detail_page.finish_lookup(None)
+            return
+        self.detail_page.set_lookup_status("资源验证完成，正在整理影视信息与剧集…")
+        self._detail_generation += 1
+        task = _DetailTask(
+            self._pending_query, list(outcome.context), self._detail_generation,
+            parsed=list(outcome.parsed),
         )
+        task.signals.finished.connect(self._on_detail_finished)
+        task.signals.failed.connect(self._on_detail_failed)
+        self._search_pool.start(task)
 
     def _on_search_failed(self, generation: int, message: str) -> None:
         if generation != self._search_generation:
             return
         self._active_search_task = None
         self.cancel_search_button.setEnabled(False)
-        self.search_page.on_error(message)
-
-    def _on_open_detail(self, selected: SearchResult) -> None:
-        """只使用当前搜索返回的真实页面构建影视详情。"""
-        if not isinstance(selected, SearchResult):
-            logger.warning("无效的搜索结果，无法打开详情")
-            return
-        title = self.search_page.input.text().strip() or selected.title
-        self.navigate("detail")
-        self.detail_page.title_label.setText(title)
-        self.detail_page.original_label.setText("正在解析真实搜索结果…")
-        self.detail_page.completeness_label.setText("正在识别剧集与可播放资源，请稍候。")
-        self._detail_generation += 1
-        # 用完整上下文（含作品/资讯元数据）构建详情；复用搜索阶段已验证的解析结果。
-        if self._last_outcome is not None:
-            results = list(self._last_outcome.context)
-            parsed = list(self._last_outcome.parsed)
-        else:
-            results = list(self.search_page._results_data)
-            parsed = None
-        task = _DetailTask(title, results, self._detail_generation, parsed=parsed)
-        task.signals.finished.connect(self._on_detail_finished)
-        task.signals.failed.connect(self._on_detail_failed)
-        self._search_pool.start(task)
+        self.detail_page.show_lookup_error(message)
 
     def _on_detail_finished(self, generation: int, work: Work) -> None:
         if generation != self._detail_generation:
