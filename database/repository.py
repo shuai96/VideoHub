@@ -44,6 +44,7 @@ def save_work(work) -> int:
         if row is None:
             row = WorkRecord(
                 title=work.title, year=work.year, region=work.region,
+                genre=",".join(work.genre), seasons=work.seasons,
                 expected_episodes=work.expected_episodes, synopsis=work.synopsis,
             )
             s.add(row)
@@ -52,6 +53,8 @@ def save_work(work) -> int:
             row.expected_episodes = work.expected_episodes or row.expected_episodes
             row.year = work.year or row.year
             row.region = work.region or row.region
+            row.genre = ",".join(work.genre) if work.genre else row.genre
+            row.seasons = work.seasons or row.seasons
             row.synopsis = work.synopsis or row.synopsis
 
         for ep in work.sorted_episodes():
@@ -219,7 +222,9 @@ def load_work(work_title: str):
             return None
         work = Work(
             title=row.title, year=row.year, region=row.region,
-            expected_episodes=row.expected_episodes, synopsis=row.synopsis or "",
+            genre=[item for item in (row.genre or "").split(",") if item],
+            seasons=row.seasons, expected_episodes=row.expected_episodes,
+            synopsis=row.synopsis or "",
         )
         metadata_row = s.execute(
             select(MetadataRecord).where(MetadataRecord.work_id == row.id)
