@@ -65,6 +65,13 @@ UI 只依赖 application 层用例和 DTO，不直接创建 Provider、爬虫、
 - 单个 Provider 异常必须在边界捕获，不能让一个失败取消其他来源。
 - 通过 Qt signal 将进度送回 UI；网络、爬虫、yt-dlp 不在 Qt 主线程运行。
 
+### Google Provider 异常响应处理
+- Google 返回 HTTP 200 时，仍需检查正文是否为搜索结果页；HTTP 状态码不能作为搜索成功判据。
+- `/httpservice/retry/enablejs`、`noscript` refresh 等特征会被分类为 `javascript_required`，并明确记录后跳过，不将其误报为 `markup_changed`。
+- Consent、验证码/异常流量页面分别分类；未知 HTML 无法提取结果时记录 `markup_changed` 并返回空列表。
+- Google Provider 失败只影响 Google 来源；ddgr、Bing、百度仍独立执行。
+- 当前 PlaywrightCrawler 负责公开网页元数据抽取，不是 Google SERP 浏览器适配器；不会把两种职责混接。Google 的浏览器端搜索适配若未来实现，必须单独设计、遵守站点访问规则，并由独立 fixture/集成测试验收。
+
 ### 爬虫策略
 - 静态采集优先：HTTP GET → robots 检查 → HTML 解析 → 提取公开元数据和链接。
 - 动态采集作为二级回退，使用独立任务和严格预算；Crawl4AI 不作为默认依赖。
