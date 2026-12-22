@@ -12,7 +12,11 @@ from PySide6.QtWidgets import (
 
 from app.bootstrap import LOG_LEVEL_CHOICES, current_level_name, set_log_level
 from app.config import settings
-from app.secrets import (get_baidu_api_key, set_baidu_api_key, get_query_llm_api_key, set_query_llm_api_key,\n                         get_tmdb_access_token, set_tmdb_access_token)
+from app.secrets import (
+    get_baidu_api_key, set_baidu_api_key,
+    get_query_llm_api_key, set_query_llm_api_key,
+    get_tmdb_access_token, set_tmdb_access_token,
+)
 
 logger = logging.getLogger(__name__)
 
