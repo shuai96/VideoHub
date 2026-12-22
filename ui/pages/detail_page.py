@@ -154,12 +154,16 @@ class DetailPage(QWidget):
             parts.append(str(work.year))
         if work.region:
             parts.append(work.region)
+        if work.media_type:
+            parts.append("电影" if work.media_type == "movie" else "电视剧")
         if work.genre:
             parts.append(" / ".join(work.genre))
-        # 类型与季数只展示真实识别到的信息，不写死「电视剧 · 第1季」。
+        # 优先展示实际解析到的季；尚无剧集资源时才回退到元数据季数。
         seasons = work.season_numbers()
         if seasons:
             parts.append("季：" + "、".join(f"第{s}季" for s in seasons))
+        elif work.seasons:
+            parts.append(f"{work.seasons} 季（元数据）")
         if not parts:
             parts.append("元数据未识别")
         self.meta_label.setText("  ·  ".join(parts))
