@@ -82,3 +82,25 @@ def test_google_parser_skips_consent_page_without_claiming_results(monkeypatch, 
     with caplog.at_level(logging.WARNING):
         assert GoogleProvider().search("安家") == []
     assert "页面类型=consent" in caplog.text
+
+
+def test_google_provider_identifies_javascript_retry_page(monkeypatch, caplog):
+    import logging
+    import core.search.google_provider as module
+
+    class JavaScriptRetryResponse(FakeResponse):
+        text = """<!DOCTYPE html><html lang="zh-CN"><head>
+        <title>Google Search</title></head><body><noscript>
+        <meta content="0;url=/httpservice/retry/enablejs?sei=test"
+              http-equiv="refresh">
+        <div>如果您在几秒钟内没有被重定向，请点击
+        <a href="/httpservice/retry/enablejs?sei=test">此处</a></div>
+        </noscript></body></html>"""
+
+    monkeypatch.setattr(
+        module.httpx, "get", lambda *args, **kwargs: JavaScriptRetryResponse()
+    )
+    with caplog.at_level(logging.WARNING):
+        assert GoogleProvider().search("安家") == []
+    assert "页面类型=javascript_required" in caplog.text
+    assert "跳过该响应" in caplog.text
