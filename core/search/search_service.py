@@ -19,6 +19,7 @@ from core.parser.episode_extractor import core_title
 from core.parser.ytdlp_parser import YTDLPParser
 from core.search.bing_provider import BingProvider
 from core.search.baidu_provider import BaiduProvider
+from core.search.google_provider import GoogleProvider
 from core.search.ddgr_provider import DDGRProvider, DDGRUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ def _url_key(url: str) -> str:
     跟踪参数一样删除；否则整部剧会被误去重成单独一集。
     """
     p = urlparse(url)
-    tracking = {"spm", "from", "share_source", "share_medium", "vd_source", "feature"}
+    tracking = {"spm", "spm_id_from", "from", "share_source", "share_medium", "vd_source", "feature"}
     query = [
         (key, value) for key, value in parse_qsl(p.query, keep_blank_values=True)
         if key.lower() not in tracking and not key.lower().startswith("utm_")
@@ -73,6 +74,7 @@ class SearchService:
         self.ddgr = DDGRProvider()
         self.bing = BingProvider()
         self.baidu = BaiduProvider()
+        self.google = GoogleProvider()
         self.parser = parser or YTDLPParser()
         self.force_fallback = force_fallback
 
@@ -97,8 +99,10 @@ class SearchService:
         if not self.filter_playable(results) and settings.fallback_search_enabled:
             try:
                 fallback = self.bing.search(search_query)
-                logger.info("Bing 返回 %d 条候选结果", len(fallback))
-                results = self.deduplicate(results + fallback)
+                google_results = self.google.search(search_query)
+                logger.info("Bing 返回 %d 条、Google 返回 %d 条候选结果",
+                            len(fallback), len(google_results))
+                results = self.deduplicate(results + fallback + google_results)
             except Exception:
                 logger.exception("Bing 降级搜索失败")
 
@@ -164,6 +168,7 @@ class SearchService:
             providers.append(("ddgr", self.ddgr))
         if settings.fallback_search_enabled:
             providers.append(("Bing", self.bing))
+        providers.append(("Google", self.google))
         if self.baidu.is_configured:
             providers.append(("百度", self.baidu))
 
