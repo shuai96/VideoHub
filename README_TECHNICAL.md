@@ -69,7 +69,8 @@ UI 只依赖 application 层用例和 DTO，不直接创建 Provider、爬虫、
 - Google 返回 HTTP 200 时，仍需检查正文是否为搜索结果页；HTTP 状态码不能作为搜索成功判据。
 - `/httpservice/retry/enablejs`、`noscript` refresh 等特征会被分类为 `javascript_required`，并明确记录后跳过，不将其误报为 `markup_changed`。
 - Consent、验证码/异常流量页面分别分类；未知 HTML 无法提取结果时记录 `markup_changed` 并返回空列表。
-- Google Provider 失败只影响 Google 来源；ddgr、Bing、百度仍独立执行。
+- 每轮搜索对 Google 使用批次级熔断：首次遇到 JavaScript 过渡页、Consent 或验证码/异常流量页面后，跳过本轮其余排队查询，避免对相同异常页面进行高并发重复请求；下一轮搜索重新启用 Google。
+- 熔断只作用于 Google Provider；ddgr、Bing、百度仍独立执行。
 - 当前 PlaywrightCrawler 负责公开网页元数据抽取，不是 Google SERP 浏览器适配器；不会把两种职责混接。Google 的浏览器端搜索适配若未来实现，必须单独设计、遵守站点访问规则，并由独立 fixture/集成测试验收。
 
 ### 爬虫策略
