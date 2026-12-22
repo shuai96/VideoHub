@@ -14,7 +14,7 @@
 | HTML | selectolax 或 BeautifulSoup | 静态 HTML 解析 |
 | 动态网页 | Playwright 或 Crawl4AI（可选 extra） | 必要时浏览器自动化 |
 | 媒体解析 | yt-dlp | 公开页面媒体/播放列表解析 |
-| 播放 | MPV/libmpv 主后端、VLC 备用、OS 默认播放器降级 | 跨平台播放 |
+| 播放 | MPV/libmpv 主后端；Linux 可回退 MPV CLI/IPC；最终 OS 默认播放器 | 跨平台播放；VLC/libVLC 尚未实现 |
 | 数据库 | SQLite + SQLAlchemy 2.x + Alembic | 作品、季、集、资源、进度、收藏 |
 | 缓存 | SQLite TTL / 内存缓存 | 搜索、元数据、robots 和页面缓存 |
 | 测试 | pytest、pytest-qt、respx | 单元、HTTP 和 UI 测试 |
@@ -104,12 +104,12 @@ Work
 ## 6. 播放器架构
 定义 PlayerBackend Protocol：open、play、pause、stop、seek、position、duration、set_volume、set_speed、select_audio_track、select_subtitle_track、events。
 
-推荐顺序：
-1. MPV/libmpv：优先嵌入 Qt 原生窗口，保持统一控制能力。
-2. VLC/libVLC：可选备用后端，需检测动态库和 ABI。
-3. OS Default：Windows 使用系统 URL/文件关联；Linux 使用 xdg-open / desktop portal。此模式是外部播放降级，不承诺应用内进度、线路切换或自动连播。
+当前代码实际播放器回退链：
+1. MPV/libmpv：优先使用嵌入式播放器。
+2. Linux：libmpv 不可用时回退 MPV CLI/IPC。
+3. 最终回退到 OS 默认应用：Windows 使用系统 URL/文件关联；Linux 使用系统默认打开方式。此模式是外部播放降级，不承诺应用内进度、线路切换或自动连播。
 
-MPV 的 Windows DLL 与 Linux shared library 加载由 MpvLibraryLocator 负责；打包时为 x64 / arm64 分别提供经过许可证审查的运行库。一个播放会话只拥有一个播放器实例；切换集数和线路优先调用后端 load/open，不重建进程；全屏不停止、不重启播放器。
+VLC/libVLC 目前仅为后续评估选项，尚未实现，也不属于当前播放器回退链。Windows libmpv DLL 尚未随安装包打包，需由运行环境提供；真实 Windows/Linux 播放仍需在目标机器验收。一个播放会话只拥有一个播放器实例；切换集数和线路优先调用后端 load/open，不重建进程；全屏不停止、不重启播放器。
 
 ## 7. 数据库与迁移
 建议表：works、metadata_records、seasons、episodes、resources、resource_verifications、watch_progress、favorites、search_history、provider_runs、query_plans。
@@ -128,8 +128,9 @@ MPV 的 Windows DLL 与 Linux shared library 加载由 MpvLibraryLocator 负责�
 - Provider 集成：respx / fixture 覆盖超时、限流、错误响应和 schema 漂移。
 - UI：pytest-qt / offscreen 验证导航、取消搜索、进度和状态渲染。
 - 播放器契约：本地测试媒体验证 play/pause/seek/end；不依赖第三方站点。
-- CI：Ubuntu + Windows，Python 3.12 / 3.13 / 3.14；真实 MPV 播放另做可选集成任务。
-- 合并标准：lint、type check、unit、integration、UI tests 通过；真实系统播放单独记录。
+- 当前 CI：Ubuntu 24.04 + Windows，Python 3.12 / 3.13 / 3.14；执行依赖安装、compileall 和 pytest。最新 VideoHub-V2 HEAD 的六个矩阵任务均已通过。
+- 当前 CI 尚未执行 Ruff、mypy，也没有运行真实 MPV/libmpv 播放验收；这些项目不能标记为 CI 已覆盖。
+- 真实系统播放、全屏、线路切换、自动连播及 Windows DLL 加载必须在目标机器单独记录验收结果。
 
 ## 10. 开源项目借鉴边界
 - MoviePilot：领域拆分、插件、任务和媒体自动化工作流。
@@ -147,7 +148,7 @@ MPV 的 Windows DLL 与 Linux shared library 加载由 MpvLibraryLocator 负责�
 3. 接入 Prompt 规则模式和可选 LLM Adapter。
 4. 接入合规 HTTP crawler、robots、SSRF 和缓存。
 5. 元数据 Provider 与详情 UI。
-6. Player Protocol、MPV 跨平台适配、VLC / OS fallback。
+6. Player Protocol、MPV 跨平台适配和 OS fallback；VLC/libVLC 作为后续可选工作。
 7. 首页发现、分类、个人中心和数据库迁移。
 8. Windows/Linux CI、打包和真实播放验收。
 
