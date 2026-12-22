@@ -1,7 +1,9 @@
 """影视详情页：海报、中英文名、年份地区类型、简介、季数集数、资源来源、完整度。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QUrl
+from PySide6.QtGui import QPixmap
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from core.episodes.episode_service import EpisodeService
@@ -16,17 +18,47 @@ class PosterWidget(QFrame):
         self.setFixedSize(220, 320)
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
+        self.image = QLabel()
+        self.image.setFixedSize(220, 320)
+        self.image.setScaledContents(True)
+        self.image.hide()
         self.name = QLabel(title[:2])
         self.name.setObjectName("poster_title")
         self.name.setAlignment(Qt.AlignCenter)
-        hint = QLabel("海报\n封面")
-        hint.setObjectName("poster_hint")
-        hint.setAlignment(Qt.AlignCenter)
+        self.hint = QLabel("海报\n封面")
+        self.hint.setObjectName("poster_hint")
+        self.hint.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.image)
         layout.addWidget(self.name)
-        layout.addWidget(hint)
+        layout.addWidget(self.hint)
+        self._network = QNetworkAccessManager(self)
+        self._network.finished.connect(self._on_image_loaded)
 
     def set_title(self, title: str) -> None:
         self.name.setText(title[:2])
+
+    def set_poster_url(self, url: str) -> None:
+        """异步加载真实元数据海报，不阻塞 Qt 主线程。"""
+        if not url.startswith("https://"):
+            self.image.clear()
+            self.image.hide()
+            self.name.show()
+            self.hint.show()
+            return
+        self._network.get(QNetworkRequest(QUrl(url)))
+
+    def _on_image_loaded(self, reply) -> None:
+        try:
+            if reply.error():
+                return
+            pixmap = QPixmap()
+            if pixmap.loadFromData(bytes(reply.readAll())):
+                self.image.setPixmap(pixmap)
+                self.image.show()
+                self.name.hide()
+                self.hint.hide()
+        finally:
+            reply.deleteLater()
 
 
 class DetailPage(QWidget):
@@ -73,6 +105,9 @@ class DetailPage(QWidget):
         self.synopsis_label = QLabel("")
         self.synopsis_label.setObjectName("card_subtitle")
         self.synopsis_label.setWordWrap(True)
+        self.cast_label = QLabel("")
+        self.cast_label.setObjectName("card_subtitle")
+        self.cast_label.setWordWrap(True)
         self.completeness_label = QLabel("")
         self.completeness_label.setObjectName("card_subtitle")
         self.completeness_label.setWordWrap(True)
@@ -84,6 +119,7 @@ class DetailPage(QWidget):
         info.addWidget(self.original_label)
         info.addWidget(self.meta_label)
         info.addWidget(self.synopsis_label)
+        info.addWidget(self.cast_label)
         info.addSpacing(8)
         info.addWidget(self.completeness_label)
         info.addSpacing(12)
@@ -111,6 +147,7 @@ class DetailPage(QWidget):
             return
         self.title_label.setText(work.title)
         self.poster.set_title(work.title)
+        self.poster.set_poster_url(work.poster_url)
         self.original_label.setText(work.original_title or "原名：—")
         parts = []
         if work.year:
@@ -127,6 +164,12 @@ class DetailPage(QWidget):
             parts.append("元数据未识别")
         self.meta_label.setText("  ·  ".join(parts))
         self.synopsis_label.setText("剧情简介：" + (work.synopsis or "暂无简介"))
+        people = []
+        if work.director:
+            people.append("导演：" + work.director)
+        if work.cast:
+            people.append("演员：" + "、".join(work.cast[:8]))
+        self.cast_label.setText("  ·  ".join(people) if people else "演职员信息暂不可用")
 
         rep = EpisodeService(work.title).completeness(work)
         found = f"已找到 {rep.found} 集" if not rep.expected else f"已找到 {rep.found} / {rep.expected} 集"
@@ -195,6 +238,7 @@ class DetailPage(QWidget):
         self.original_label.setText("请在顶部搜索框输入电影、电视剧或动漫名称")
         self.meta_label.setText("")
         self.synopsis_label.setText("")
+        self.cast_label.setText("")
         self.completeness_label.setText("")
         self.source_label.setText("")
         self.view_btn.setEnabled(False)
