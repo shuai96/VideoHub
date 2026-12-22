@@ -153,13 +153,16 @@ class SearchService:
         from core.parser.resource_parser import parse_resources_grouped
 
         cap = max_candidates or settings.search_max_candidates
-        search_query = core_title(query) or query
-        if search_query != query:
-            logger.info("搜索查询净化：%r → %r", query, search_query)
+        from core.search.query_planner import QueryPlanner
+
+        # 规则模式始终可用；可选 LLM 只扩展检索词，不决定资源是否可播放。
+        plan = QueryPlanner().plan(query)
+        search_query = plan.normalized_title or core_title(query) or query
+        logger.info("查询计划：title=%r variants=%d prompt=%s",
+                    search_query, len(plan.variants), plan.prompt_version)
         svc = EpisodeService(search_query)
         outcome = PlayableSearchOutcome()
-        seen: set[str] = set()
-        variants = self._query_variants(search_query)
+        variants = [item.query for item in plan.variants] or self._query_variants(search_query)
 
         # 对所有通用查询变体做有限并发扇出，避免逐个等待搜索源超时。
         # 不对视频站点写死 site: 过滤；每个变体同时询问 ddgr 与 Bing。
@@ -209,6 +212,42 @@ class SearchService:
 
         if not (cancel_event and cancel_event.is_set()):
             unique_results = self.deduplicate(raw)
+
+            # 可选静态爬虫只采集搜索 Provider 已发现的公开页面，不主动扩散。
+            if settings.crawler_enabled and unique_results:
+                try:
+                    import asyncio
+                    from core.crawler.http_crawler import HTTPCrawler
+
+                    crawl_targets = [
+                        item.url for item in unique_results
+                        if item.url.startswith(("http://", "https://"))
+                    ][:settings.crawler_max_pages]
+                    crawler = HTTPCrawler(
+                        concurrency=4, per_host=1,
+                        timeout=settings.crawler_timeout,
+                        max_pages=settings.crawler_max_pages,
+                    )
+                    pages = asyncio.run(crawler.crawl_many(crawl_targets))
+                    metadata_by_url = {page.url: page for page in pages}
+                    for item in unique_results:
+                        page = metadata_by_url.get(item.url)
+                        if page and not page.error:
+                            if page.title and len(page.title) > len(item.title):
+                                item.raw["provider_title"] = item.title
+                                item.title = page.title
+                            if page.description and len(page.description) > len(item.snippet):
+                                item.snippet = page.description
+                            item.raw["crawler"] = {
+                                "status": page.status_code,
+                                "canonical_url": page.canonical_url,
+                                "image": page.image,
+                            }
+                    logger.info("公开页面采集完成：%d/%d",
+                                sum(not page.error for page in pages), len(pages))
+                except Exception:
+                    logger.exception("公开页面采集失败，继续使用搜索 Provider 结果")
+
             outcome.context.extend(unique_results)
             outcome.pages = len(variants)
             candidates = [
