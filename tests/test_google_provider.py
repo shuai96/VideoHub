@@ -50,3 +50,35 @@ def test_google_provider_returns_empty_when_google_blocks_or_changes_markup(monk
 
     monkeypatch.setattr(module.httpx, "get", lambda *args, **kwargs: EmptyResponse())
     assert GoogleProvider().search("示例剧") == []
+
+
+def test_google_parser_handles_nested_markup_and_entities(monkeypatch):
+    import core.search.google_provider as module
+
+    class ChangedMarkupResponse(FakeResponse):
+        text = """
+        <div class="MjjYud">
+          <div><a jsname="UWckNb" href="https://video.example.org/series?id=8">
+            <div><h3 class="LC20lb">安家 &amp; 完整剧集</h3></div>
+          </a></div>
+        </div>
+        """
+
+    monkeypatch.setattr(module.httpx, "get", lambda *args, **kwargs: ChangedMarkupResponse())
+    results = GoogleProvider(max_results=10).search("安家")
+    assert len(results) == 1
+    assert results[0].url == "https://video.example.org/series?id=8"
+    assert results[0].title == "安家 & 完整剧集"
+
+
+def test_google_parser_skips_consent_page_without_claiming_results(monkeypatch, caplog):
+    import logging
+    import core.search.google_provider as module
+
+    class ConsentResponse(FakeResponse):
+        text = "<html><body>Before you continue to Google Search</body></html>"
+
+    monkeypatch.setattr(module.httpx, "get", lambda *args, **kwargs: ConsentResponse())
+    with caplog.at_level(logging.WARNING):
+        assert GoogleProvider().search("安家") == []
+    assert "页面类型=consent" in caplog.text
