@@ -150,6 +150,9 @@ class DetailPage(QWidget):
         self.lookup_status.setText("影视信息已整理；剧集资源来自已验证的可播放页面。")
 
     def begin_lookup(self, query: str) -> None:
+        # 新作品查询开始时清空旧作品，避免失败后仍能误播上一次的内容。
+        if self.state.work is not None:
+            self.state.set_work(None)
         self._show_empty()
         self.title_label.setText(query)
         self.original_label.setText("正在并发检索影视信息与播放资源…")
