@@ -106,6 +106,7 @@ class GoogleProvider:
         self.timeout = timeout or settings.search_timeout
         self.max_results = max_results or settings.search_max_results
         self._batch_lock = Lock()
+        self._request_lock = Lock()
         self._batch_disabled_reason: str | None = None
 
     def begin_search_batch(self) -> None:
@@ -130,9 +131,15 @@ class GoogleProvider:
                 )
 
     def search(self, query: str) -> list[SearchResult]:
-        if not self.is_available:
-            logger.info("[google] 本轮已熔断，跳过查询：%s", query)
-            return []
+        # 串行化 Google 请求：避免同一轮多个变体同时发出请求，
+        # 使首次异常响应可以在后续请求开始前打开熔断器。
+        with self._request_lock:
+            if not self.is_available:
+                logger.info("[google] 本轮已熔断，跳过查询：%s", query)
+                return []
+            return self._search_once(query)
+
+    def _search_once(self, query: str) -> list[SearchResult]:
         normalize_proxy_environment()
         params = {"q": query, "num": str(min(self.max_results, 20)), "hl": "zh-CN"}
         try:
