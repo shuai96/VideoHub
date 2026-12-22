@@ -34,7 +34,7 @@ class PlayerChain:
 
     @property
     def supports_controls(self) -> bool:
-        return bool(self._active and self._active.supports_controls)
+        return bool(self._active and getattr(self._active, "supports_controls", False))
 
     @property
     def is_running(self) -> bool:
