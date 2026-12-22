@@ -12,6 +12,7 @@ import httpx
 from app.config import settings
 from core.models import SearchResult
 from core.search.ddgr_provider import classify_result, normalize_url
+from core.network.proxy import normalize_proxy_environment
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ class BingProvider:
         self.max_results = max_results or settings.search_max_results
 
     def search(self, query: str, first: int = 1) -> list[SearchResult]:
+        normalize_proxy_environment()
         url = (f"https://www.bing.com/search?q={quote(query)}"
                f"&count={self.max_results}&first={max(1, first)}")
         logger.info("[bing] 请求：%s（超时 %ss）", url, self.timeout)
